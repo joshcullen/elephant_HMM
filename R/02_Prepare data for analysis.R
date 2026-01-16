@@ -3,10 +3,13 @@
 ### Prepare data for analysis ###
 #################################
 
+library(aniMotum)
 library(tidyverse)
 library(bayesmove)
 library(rnaturalearth)
 library(sf)
+library(tictoc)
+library(MetBrewer)
 
 source("R/utils.R")
 
@@ -21,9 +24,9 @@ dat <- read_csv("data_processed/Cleaned tracks_all.csv") |>
 
 #### Inspect time steps of transmissions for making predictions ####
 
-tmp <- dat |>
+dat <- dat |>
   split(~id) |>
-  map(~mutate(.x,
+  purrr::map(~mutate(.x,
               dt = difftime(c(date[-1], NA),
                             date,
                             units = "hours") |>
@@ -33,20 +36,20 @@ tmp <- dat |>
 
 
 # Check bulls
-ggplot(tmp |> 
+ggplot(dat |> 
          filter(sex == "M"), aes(date, dt)) +
   geom_point() +
   theme_bw() +
   facet_wrap(~id, scales = "free_x")
 
-ggplot(tmp |> 
+ggplot(dat |> 
          filter(sex == "M"), aes(date, dt)) +
   geom_point() +
   theme_bw() +
   facet_wrap(~id, scales = "free")
 #dt is far from consistent; will need to use multiple imputation or regularize tracks (unless using continuous-time model)
 
-tmp |> 
+dat |> 
   filter(sex == "M") |> 
   pull(dt) |> 
   summary()
@@ -55,13 +58,13 @@ tmp |>
 
 
 # Check cows
-ggplot(tmp |> 
+ggplot(dat |> 
          filter(sex == "F"), aes(date, dt)) +
   geom_point() +
   theme_bw() +
   facet_wrap(~id, scales = "free_x")
 
-ggplot(tmp |> 
+ggplot(dat |> 
          filter(sex == "F"), aes(date, dt)) +
   geom_point() +
   theme_bw() +
@@ -69,47 +72,269 @@ ggplot(tmp |>
   facet_wrap(~id, scales = "free_x")
 #dt is far from consistent, even w/in first year where it's supposed to be 1 hr; will need to use multiple imputation or regularize tracks (unless using continuous-time model)
 
-tmp |> 
+dat |> 
   filter(sex == "F",
          date < "2018-06-01") |> 
   pull(dt) |> 
   summary()
 #1 hr is mean/median/mode for first year of data
 
-tmp |> 
+dat |> 
   filter(sex == "F",
          date > "2018-06-01") |> 
   pull(dt) |> 
   summary()
-#1 hr is mean/median/mode for first year of data
+#4 hr is median/mode for subsequent years
 
 
 
+### Filter data after large time gap (~9 days) for ID 6425 ###
 
-### Calc SL, TA, Disp ###
-# Will require track regularization or multiple imputation to fit discrete-time HMM
+tmp <- dat |> 
+  filter(dt > 200 & sex == 'M') |> 
+  pull(date)
 
-# Convert coords from long/lat to UTM
 dat2 <- dat |> 
-  add_trans_coords(coords = c("lon","lat"), proj = 4326, new_proj = 32734)
-#to reproject properly, F in Malawi will need to be in EPSG 32736
+  filter(!(id == 6425 & date > tmp))
+  
+
+
+# Define EPSG to be used for each dataset
+reg_crs <- data.frame(region = unique(dat2$region),
+                      epsg = c("+proj=utm +zone=36 +ellps=WGS84 +units=km +no_defs +south",
+                               "+proj=utm +zone=35 +ellps=WGS84 +units=km +no_defs +south",
+                               "+proj=utm +zone=36 +ellps=WGS84 +units=km +no_defs +south"))
+
+# Convert coords from long/lat to UTM by region/dataset
+dat2 <- dat2 |> 
+  df_to_list(ind = "region") |> 
+  purrr::map2(.y = reg_crs$epsg,
+       .f = ~{.x |> 
+           add_trans_coords(coords = c("lon","lat"),
+                            proj = 4326,
+                            new_proj = .y)
+         })
+
+
+### Check that all IDs have sufficient data for analysis ###
+
+## GL TFCA
+dat2$`GL TFCA` |>
+  group_by(id) |>
+  count()
+#min of 4821 obs for ID 6470
+
+dat2$`GL TFCA` |>
+  group_by(id) |>
+  summarize(duration = last(date) - first(date))
+#min is 376 days for ID 5605
+
+
+## KAZA TFCA
+dat2$`KAZA TFCA` |>
+  group_by(id) |>
+  count()
+#min of 7563 obs for ID 6428
+
+dat2$`KAZA TFCA` |>
+  group_by(id) |>
+  summarize(duration = last(date) - first(date))
+#min is 317 days for ID 6428
+
+
+
+# Flag large gaps (dt > 8 h) in the data to remove after regularization
+t_thresh <- 8
 
 dat3 <- dat2 |> 
+  map(~{.x |> 
+      split(~id) |>
+      purrr::map(~{
+        ind <- which(round(.x$dt) > t_thresh)  #find row ID of large gaps
+        
+        if (length(ind > 0)) {
+          
+          # assign values to bouts, where even numbers represent large gaps
+          bout.segs <- ifelse(.x$dt <= t_thresh, 1, 0)  #0s denote dt > 8 hrs
+          bout.segs[length(bout.segs)] <- 1  #replace NA w/ 1
+          
+          bout.rle <- rle(bout.segs)  #define segment lengths and values
+          
+          lengths1 <- bout.rle$lengths
+          bouts <- rep(seq_along(lengths1), lengths1)
+          
+          .x$bout <- bouts
+          
+          return(.x)
+          
+        } else {
+          .x$bout <- NA
+          
+          return(.x)
+        }
+      }) |>
+      bind_rows()
+      })
+
+
+# Create reference table of start and stop times per bout (for later filtering)
+## odd-numbered and NA bouts are to be retained; even bouts to be removed
+bout_times <- dat3 |> 
+  map(~{.x |> 
+      group_by(id, bout) |> 
+      summarize(start = first(date),
+                end = last(date) + dhours(last(dt))) |> 
+      st_drop_geometry() |> 
+      ungroup()
+    })
+
+
+# Check for any duplicate records
+dat3 |> 
+  map(~{.x |> 
+      group_by(id, date) |> 
+      filter(n() > 1) |> 
+      ungroup()
+      })
+#6 pairs (GL); 8 pairs (KAZA); 0 pairs (Malawi)
+
+# Remove duplicate records
+dat4 <- dat3 |>
+  map(~{.x |> 
+      group_by(id, date) |>
+      distinct(date, .keep_all = TRUE) |>
+      ungroup()
+  })
+
+
+
+
+###############
+### Fit SSM ###
+###############
+
+# Fit SSM by region (due to differences in CRS) and regularize at most common time interval
+GL_dat <- dat4$`GL TFCA` |> 
+  mutate(lc = 'G', .after = date) |>
+  st_as_sf(coords = c('x','y'), crs = "+proj=utm +zone=36 +ellps=WGS84 +units=km +no_defs +south")
+
+KAZA_dat <- dat4$`KAZA TFCA` |> 
+  mutate(lc = 'G', .after = date) |>
+  st_as_sf(coords = c('x','y'), crs = "+proj=utm +zone=35 +ellps=WGS84 +units=km +no_defs +south")
+
+
+
+tic()
+GL_fit <- fit_ssm(GL_dat, 
+                  model = "rw", 
+                  time.step = 1,
+                  spdf = FALSE,
+                  control = ssm_control(verbose = 1))
+toc()  #took 3 min to fit rw; 4.5 for crw; 8 min for mp
+
+
+print(GL_fit, n = nrow(GL_fit))  #all indiv. models converged
+summary(GL_fit)
+
+# Viz the fitted vs observed pts
+plot(GL_fit, what = "predicted", type = 1, ask = TRUE)
+plot(GL_fit, what = "predicted", type = 2, alpha = 0.1, ask = TRUE)
+
+
+
+
+tic()
+KAZA_fit <- fit_ssm(KAZA_dat, 
+                    model = "rw", 
+                    time.step = 1,
+                    spdf = FALSE,
+                    control = ssm_control(verbose = 1))
+toc()  #took 4 min to fit rw
+
+
+print(KAZA_fit, n = nrow(KAZA_fit))  #all indiv. models converged
+summary(KAZA_fit)
+
+# Viz the fitted vs observed pts
+plot(KAZA_fit, what = "predicted", type = 1, ask = TRUE)
+plot(KAZA_fit, what = "predicted", type = 2, alpha = 0.1, ask = TRUE)
+
+
+
+
+
+############################
+### Viz predicted tracks ###
+############################
+
+# Grab results and create data.frame
+ssm_res <- rbind(grab(GL_fit, what = "predicted"),
+                 grab(KAZA_fit, what = "predicted"))
+
+# Join SSM results w/ additional columns from dat6
+ssm_res2 <- ssm_res |> 
+  left_join(dat4 |> 
+              bind_rows() |> 
+              dplyr::select(id, sex, region) |> 
+              distinct(),
+            by = "id") |> 
+  left_join(bind_rows(bout_times), by = join_by(id, date >= start, date < end))
+
+
+# Viz all predicted tracks by ID and species w/in 2 weeks of tagging
+dat.sf <- ssm_res2 |> 
+  st_as_sf(coords = c('lon','lat'), crs = 4326) |> 
+  group_by(id) |> 
+  summarize(do_union = FALSE) |> 
+  st_cast('MULTILINESTRING')
+
+# Generate color palette for tracks
+set.seed(123)
+col.pal <- sapply(names(MetPalettes),
+                  function(x) met.brewer(name = x, n = 5, type = "continuous")) |>
+  as.vector() |>
+  sample(size = n_distinct(dat.sf$id), replace = TRUE)
+
+# GL TFCA
+ggplot() +
+  geom_path(data = ssm_res2 |> 
+            filter(region == 'GL TFCA'), aes(lon, lat, color = id)) +
+  scale_color_manual(values = col.pal, guide = "none") +
+  labs(x = "", y = "") +
+  theme_bw() +
+  theme(strip.text = element_text(size = 16, face = "bold"),
+        strip.background = element_blank(),
+        panel.grid = element_blank()) +
+  coord_equal()
+
+# KAZA TFCA
+ggplot() +
+  geom_path(data = ssm_res2 |> 
+              filter(region == 'KAZA TFCA'), aes(lon, lat, color = id)) +
+  scale_color_manual(values = col.pal, guide = "none") +
+  labs(x = "", y = "") +
+  theme_bw() +
+  theme(strip.text = element_text(size = 16, face = "bold"),
+        strip.background = element_blank(),
+        panel.grid = element_blank()) +
+  coord_equal()
+
+
+#########################
+### Calc SL, TA, Disp ###
+#########################
+
+dat_hmm <- ssm_res2 |> 
   prep_data(coord.names = c("x","y"), id = "id") |> 
   mutate(dt = dt / 3600,  #convert time step to hours
-         step = step / 1000,  #convert from m to km
-         Disp = sqrt(NSD) / 1000)  #create var of net displacement (in km)
-
-
-# Filter out all obs > 1 hr (+/- 0.5 hr) for direct comparison
-dat4 <- dat3 |> 
-  filter(dt >= 0.5 & dt <= 1.5)
+         step = step * 1000,  #convert from km to m
+         Disp = sqrt(NSD))  #create var of net displacement (in km)
 
 
 
 
 ### Viz summary of metrics per dataset ###
-dat4 |> 
+dat_hmm |> 
   select(region, step, angle, Disp) |> 
   pivot_longer(cols = -region, names_to = "var", values_to = "value") |> 
   
@@ -117,3 +342,17 @@ ggplot() +
   geom_density(aes(value, color = region), linewidth = 0.75) +
   theme_bw(base_size = 16) +
   facet_wrap(~ var, scales = "free", ncol = 1)
+
+
+
+############################
+### Export model results ###
+############################
+
+write_csv(dat_hmm, file = "data_processed/Regularized_tracks.csv")
+
+
+#do this at top of next script
+# Remove bouts that had 8+ hr gaps (even-numbered bouts)
+dat3 <- dat2 |> 
+  filter(bout %% 2 != 0 | is.na(bout))
