@@ -40,7 +40,7 @@ ggplot(dat) +
 
 # Calc movement metrics
 dat2 <- dat |> 
-  data.frame() |> 
+  data.frame() |>  #need to convert to data.frame, otherwise prep_data() fails
   rename(ID = id) |> 
   dplyr::select(-c(step, angle)) |> 
   prepData(coordNames = c("x","y"), type = "UTM")
@@ -117,7 +117,7 @@ ggplot(dat2, aes(angle, fill = phase)) +
 
 
 dat2 |>
-  group_by(phase) %>%
+  group_by(phase) |>
   summarize(mean.step = mean(step, na.rm = T),
             sd.step = sd(step, na.rm = T))
 
@@ -148,10 +148,119 @@ fit_2states <- fitHMM(data = dat2, nbStates = 2, Par0 = Par0,
                       dist = list(step = 'gamma', angle = 'wrpcauchy'),
                       estAngleMean = list(angle = TRUE),
                       retryFits = 0)
-toc()  #took 2.5 min to run
+toc()  #took 2.5 min to run; 50 sec on desktop
 
 
 fit_2states
 
 plot(fit_2states)
-plotPR(fit_2states, ncores = 5)  #plot of pseudo-residuals look pretty good besides ACF
+# plotSat(data = dat |> select(-c(x, y)) |> rename(x = lon, y = lat, ID = id),
+#         zoom = 8)
+plotStates(fit_2states)
+plotPR(fit_2states, ncores = 20)  #plot of pseudo-residuals look pretty good besides SL ACF
+timeInStates(fit_2states, ncores = 20)
+
+# Add state assignments to data
+dat2 <- dat2 |> 
+  mutate(state2 = viterbi(fit_2states),
+         state2 = case_when(state2 == 1 ~ "ARS",
+                            state2 == 2 ~ "Transit"))
+
+ggplot(dat2) +
+  geom_path(aes(x, y, color = state2, group = ID)) +
+  scale_color_brewer(palette = "Dark2") +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ region, scales = "free")
+
+
+
+
+
+### Fit 3-state HMM ###
+
+# Pre-define states to set "good" initial values
+dat2 <- dat2 |>
+  mutate(phase = case_when(between(step, left = 1, right = 3)  ~ 'Exploratory',
+                           step > 3 ~ 'Transit',
+                           TRUE ~ 'ARS'))
+
+ggplot(dat2, aes(date, step)) +
+  geom_path(aes(group = ID, color = phase)) +
+  theme_bw() +
+  facet_wrap(~ID, scales = "free_x")
+
+ggplot(dat2, aes(date, Disp)) +
+  geom_path(aes(group = ID, color = phase)) +
+  theme_bw() +
+  facet_wrap(~ID, scales = "free_x")
+#looks like it does a decent job
+
+
+ggplot(dat2, aes(step, fill = phase)) +
+  geom_histogram(alpha = 0.6) +
+  theme_bw()
+
+ggplot(dat2, aes(angle, fill = phase)) +
+  geom_histogram(alpha = 0.6) +
+  theme_bw()
+
+
+dat2 |>
+  group_by(phase) |>
+  summarize(mean.step = mean(step, na.rm = T),
+            sd.step = sd(step, na.rm = T))
+
+# initial step distribution natural scale parameters
+sum(dat2$step == 0)  #check if any SL equal to 0
+stepPar0 <- c(0.3, 1.5, 3.75, 0.25, 0.5, 0.75) # (mu_1, mu_2, mu_3, sd_1, sd_2, sd_3)
+
+# initial angle distribution natural scale parameters
+anglePar0 <- c(0, 0, 0, 0.8, 0.9, 0.9) # (mean_1, mean_2, mean_3, conc_1, conc_2, conc_3)
+
+
+Par0 <- list(step = stepPar0, angle = anglePar0)
+
+# Remove 'phase' column to directly compare models by AIC
+dat2 <- dat2 |>
+  dplyr::select(-phase)
+
+
+
+set.seed(2026)
+tic()
+fit_3states <- fitHMM(data = dat2, nbStates = 3, Par0 = Par0,
+                      stateNames = c('ARS','Exploratory','Transit'),
+                      dist = list(step = 'gamma', angle = 'wrpcauchy'),
+                      estAngleMean = list(angle = TRUE),
+                      retryFits = 0)
+toc()  #took 6.5 min
+
+
+fit_3states
+
+plot(fit_3states)
+# plotSat(data = dat |> select(-c(x, y)) |> rename(x = lon, y = lat, ID = id),
+#         zoom = 8)
+plotStates(fit_3states)
+plotPR(fit_3states, ncores = 20)  #plot of pseudo-residuals look pretty good besides SL ACF
+timeInStates(fit_3states, ncores = 20)
+
+# Add state assignments to data
+dat2 <- dat2 |> 
+  mutate(state3 = viterbi(fit_3states),
+         state3 = case_when(state3 == 1 ~ "Encamped",
+                            state3 == 2 ~ "Exploratory",
+                            state3 == 3 ~ "Transit"))
+
+ggplot(dat2) +
+  geom_path(aes(x, y, color = state3, group = ID)) +
+  scale_color_brewer(palette = "Dark2") +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ region, scales = "free")
+
+ggplot(dat2 |> 
+         filter(state3 == "Encamped")) +
+  geom_point(aes(x, y, color = factor(ID)), size = 0.5, alpha = 0.6) +
+  scale_color_manual(values = col.pal) +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ region, scales = "free")
