@@ -1,0 +1,157 @@
+
+#############################################
+### Fit HMM to estimate behavioral states ###
+#############################################
+
+library(tidyverse)
+# library(bayesmove)
+library(momentuHMM)
+# library(furrr)
+library(rnaturalearth)
+library(sf)
+library(tictoc)
+library(MetBrewer)
+
+# source("R/utils.R")
+
+
+#### Load data ####
+
+dat <- read_csv("data_processed/Regularized_tracks.csv")  #should be only males for now
+
+
+# Generate color palette for tracks
+set.seed(2026)
+col.pal <- sapply(names(MetPalettes),
+                  function(x) met.brewer(name = x, n = 4, type = "discrete")) |>
+  as.vector() |>
+  sample(size = n_distinct(dat$id), replace = FALSE)
+
+# Viz tracks (BEFORE filtering flagged gaps)
+ggplot(dat) +
+  geom_path(aes(x, y, color = factor(id))) +
+  scale_color_manual(values = col.pal, guide = "none") +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ region, scales = "free")
+
+
+
+### Process tracks ###
+
+# Calc movement metrics
+dat2 <- dat |> 
+  data.frame() |> 
+  rename(ID = id) |> 
+  dplyr::select(-c(step, angle)) |> 
+  prepData(coordNames = c("x","y"), type = "UTM")
+
+# Remove bouts that had 8+ hr gaps (even-numbered bouts) and keeps NA bouts
+# dat2 <- dat |> 
+#   filter(bout %% 2 != 0 | is.na(bout))
+
+# Viz tracks (AFTER filtering flagged gaps)
+ggplot(dat2) +
+  geom_path(aes(x, y, color = factor(ID))) +
+  scale_color_manual(values = col.pal, guide = "none") +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ region, scales = "free")
+
+
+
+ggplot(dat |> filter(id == 6467 & bout %in% 5:7)) +
+  geom_path(aes(x, y, color = factor(bout))) +
+  scale_color_brewer(palette = "Set2") +
+  theme_bw(base_size = 14) +
+  coord_fixed()
+#### NEED TO FIX HOW BOUTS ARE DEFINED; DEAL WITH THIS LATER ####
+# Current version of function to remove even-numbered bouts doesn't work as expected
+
+
+
+
+### Do exploratory analysis to determine initial values across states ###
+
+## For 2 states
+
+# ggplot(dat3, aes(date, Disp)) +  #displacement
+#   geom_path(aes(group = ID)) +
+#   theme_bw() +
+#   facet_wrap(~ID, scales = "free")
+
+ggplot(dat2, aes(date, step)) +  #step length
+  geom_path(aes(group = ID)) +
+  theme_bw() +
+  facet_wrap(~ID, scales = "free")
+
+ggplot(dat2, aes(date, angle)) +  #turning angle
+  geom_path(aes(group = ID)) +
+  theme_bw() +
+  facet_wrap(~ID, scales = "free")
+
+
+
+# Pre-define states to set "good" initial values
+dat2 <- dat2 |>
+  mutate(phase = case_when(step > 1.5 ~ 'Transit',
+                           TRUE ~ 'ARS'))
+
+ggplot(dat2, aes(date, step)) +
+  geom_path(aes(group = ID, color = phase)) +
+  theme_bw() +
+  facet_wrap(~ID, scales = "free_x")
+
+ggplot(dat2, aes(date, Disp)) +
+  geom_path(aes(group = ID, color = phase)) +
+  theme_bw() +
+  facet_wrap(~ID, scales = "free_x")
+#looks like it does a decent job
+
+
+ggplot(dat2, aes(step, fill = phase)) +
+  geom_histogram(alpha = 0.6) +
+  theme_bw()
+
+ggplot(dat2, aes(angle, fill = phase)) +
+  geom_histogram(alpha = 0.6) +
+  theme_bw()
+
+
+dat2 |>
+  group_by(phase) %>%
+  summarize(mean.step = mean(step, na.rm = T),
+            sd.step = sd(step, na.rm = T))
+
+
+
+### Fit 2-state HMM ###
+
+# initial step distribution natural scale parameters
+sum(dat2$step == 0)  #check if any SL equal to 0
+stepPar0 <- c(0.35, 2.25, 0.35, 0.75) # (mu_1, mu_2, sd_1, sd_2)
+
+# initial angle distribution natural scale parameters
+anglePar0 <- c(0, 0, 0.8, 0.9) # (mean_1, mean_2, concentration_1, concentration_2)
+
+
+Par0 <- list(step = stepPar0, angle = anglePar0)
+
+# Remove 'phase' column to directly compare models by AIC
+dat2 <- dat2 |>
+  dplyr::select(-phase)
+
+
+
+set.seed(2026)
+tic()
+fit_2states <- fitHMM(data = dat2, nbStates = 2, Par0 = Par0,
+                      stateNames = c('ARS','Transit'),
+                      dist = list(step = 'gamma', angle = 'wrpcauchy'),
+                      estAngleMean = list(angle = TRUE),
+                      retryFits = 0)
+toc()  #took 2.5 min to run
+
+
+fit_2states
+
+plot(fit_2states)
+plotPR(fit_2states, ncores = 5)  #plot of pseudo-residuals look pretty good besides ACF

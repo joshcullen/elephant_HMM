@@ -351,8 +351,3 @@ ggplot() +
 
 write_csv(dat_hmm, file = "data_processed/Regularized_tracks.csv")
 
-
-#do this at top of next script
-# Remove bouts that had 8+ hr gaps (even-numbered bouts)
-dat3 <- dat2 |> 
-  filter(bout %% 2 != 0 | is.na(bout))
