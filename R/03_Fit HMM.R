@@ -182,7 +182,7 @@ ggplot(dat2) +
 dat2 <- dat2 |>
   mutate(phase = case_when(between(step, left = 1, right = 3)  ~ 'Exploratory',
                            step > 3 ~ 'Transit',
-                           TRUE ~ 'ARS'))
+                           TRUE ~ 'Encamped'))
 
 ggplot(dat2, aes(date, step)) +
   geom_path(aes(group = ID, color = phase)) +
