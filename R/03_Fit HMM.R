@@ -93,7 +93,9 @@ ggplot(dat2, aes(date, angle)) +  #turning angle
 # Pre-define states to set "good" initial values
 dat2 <- dat2 |>
   mutate(phase = case_when(step > 1.5 ~ 'Transit',
-                           TRUE ~ 'ARS'))
+                           TRUE ~ 'ARS'),
+         hr = hour(date),
+         yday = yday(date))
 
 ggplot(dat2, aes(date, step)) +
   geom_path(aes(group = ID, color = phase)) +
@@ -132,7 +134,7 @@ stepPar0 <- c(0.35, 2.25, 0.35, 0.75) # (mu_1, mu_2, sd_1, sd_2)
 # initial angle distribution natural scale parameters
 anglePar0 <- c(0, 0, 0.8, 0.9) # (mean_1, mean_2, concentration_1, concentration_2)
 
-
+# Define model params
 Par0 <- list(step = stepPar0, angle = anglePar0)
 
 # Remove 'phase' column to directly compare models by AIC
@@ -171,6 +173,78 @@ ggplot(dat2) +
   scale_color_brewer(palette = "Dark2") +
   theme_bw(base_size = 14) +
   facet_wrap(~ region, scales = "free")
+
+
+
+### Fit 2-state HMM w/ hr covar ###
+
+# Define formula for tpm
+formula1 <- ~ cosinor(hr, period = 24)
+
+# initial parameters (obtained from nested model first model)
+Par0_covar <- getPar0(model = fit_2states, formula = formula1)
+# Par0_covar$beta[1,2] <- -100
+# Par0_covar$beta[-1,2] <- 0
+# beta.fixpar <- Par0_covar$beta
+# beta.fixpar[,-2] <- NA
+
+
+set.seed(2026)
+tic()
+fit_2states_hr <- fitHMM(data = dat2,
+                         nbStates = 2,
+                         Par0 = list(step = Par0_covar$Par$step,
+                                     angle = Par0_covar$Par$angle),
+                         beta0 = Par0_covar$beta,
+                         formula = formula1,
+                         # fixPar = list(beta = beta.fixpar),
+                         stateNames = c('ARS','Transit'),
+                         dist = list(step = 'gamma', angle = 'wrpcauchy'),
+                         estAngleMean = list(angle = TRUE),
+                         retryFits = 0)
+toc()  #took 1 min
+
+fit_2states_hr
+
+plot(fit_2states_hr)
+plotStationary(fit_2states_hr, plotCI = TRUE)
+plotStates(fit_2states_hr)
+plotPR(fit_2states_hr, ncores = 20)  #plot of pseudo-residuals look pretty good besides SL ACF
+timeInStates(fit_2states_hr, ncores = 20)
+
+
+
+
+
+### Fit 2-state HMM w/ hr and yday covars ###
+
+# Define formula for tpm
+formula2 <- ~ cosinor(hr, period = 24) + cosinor(yday, period = 365.25)
+
+# initial parameters (obtained from nested model first model)
+Par0_covar2 <- getPar0(model = fit_2states_hr, formula = formula2)
+
+
+set.seed(2026)
+tic()
+fit_2states_t <- fitHMM(data = dat2,
+                        nbStates = 2,
+                        Par0 = Par0_covar2$Par,
+                        beta0 = Par0_covar2$beta,
+                        formula = formula2,
+                        stateNames = c('ARS','Transit'),
+                        dist = list(step = 'gamma', angle = 'wrpcauchy'),
+                        estAngleMean = list(angle = TRUE),
+                        retryFits = 0)
+toc()  #took 1.25 min
+
+fit_2states_t
+
+plot(fit_2states_t)
+plotStationary(fit_2states_t, plotCI = TRUE)
+plotStates(fit_2states_t)
+plotPR(fit_2states_t, ncores = 20)  #plot of pseudo-residuals look pretty good besides SL ACF
+timeInStates(fit_2states_t, ncores = 20)
 
 
 
@@ -228,8 +302,10 @@ dat2 <- dat2 |>
 
 set.seed(2026)
 tic()
-fit_3states <- fitHMM(data = dat2, nbStates = 3, Par0 = Par0,
-                      stateNames = c('ARS','Exploratory','Transit'),
+fit_3states <- fitHMM(data = dat2,
+                      nbStates = 3,
+                      Par0 = Par0,
+                      stateNames = c('Enacmped','Exploratory','Transit'),
                       dist = list(step = 'gamma', angle = 'wrpcauchy'),
                       estAngleMean = list(angle = TRUE),
                       retryFits = 0)
@@ -244,6 +320,78 @@ plot(fit_3states)
 plotStates(fit_3states)
 plotPR(fit_3states, ncores = 20)  #plot of pseudo-residuals look pretty good besides SL ACF
 timeInStates(fit_3states, ncores = 20)
+
+
+
+
+
+### Fit 3-state HMM w/ hr covar ###
+
+# Define formula for tpm
+formula1 <- ~ cosinor(hr, period = 24)
+
+# initial parameters (obtained from nested model first model)
+Par0_covar <- getPar0(model = fit_3states, formula = formula1)
+
+
+set.seed(2026)
+tic()
+fit_3states_hr <- fitHMM(data = dat2,
+                         nbStates = 3,
+                         Par0 = Par0_covar$Par,
+                         beta0 = Par0_covar$beta,
+                         formula = formula1,
+                         stateNames = c('Encamped','Exploratory','Transit'),
+                         dist = list(step = 'gamma', angle = 'wrpcauchy'),
+                         estAngleMean = list(angle = TRUE),
+                         retryFits = 0)
+toc()  #took 6.75 min
+
+fit_3states_hr
+
+plot(fit_3states_hr)
+plotStationary(fit_3states_hr, plotCI = TRUE)
+plotStates(fit_3states_hr)
+plotPR(fit_3states_hr, ncores = 20)  #plot of pseudo-residuals look pretty good besides SL ACF
+timeInStates(fit_3states_hr, ncores = 20)
+
+
+
+
+
+### Fit 3-state HMM w/ hr and yday covars ###
+
+# Define formula for tpm
+formula2 <- ~ cosinor(hr, period = 24) + cosinor(yday, period = 365.25)
+
+# initial parameters (obtained from nested model first model)
+Par0_covar2 <- getPar0(model = fit_3states_hr, formula = formula2)
+
+
+set.seed(2026)
+tic()
+fit_3states_t <- fitHMM(data = dat2,
+                        nbStates = 3,
+                        Par0 = Par0_covar2$Par,
+                        beta0 = Par0_covar2$beta,
+                        formula = formula2,
+                        stateNames = c('Encamped','Exploratory','Transit'),
+                        dist = list(step = 'gamma', angle = 'wrpcauchy'),
+                        estAngleMean = list(angle = TRUE),
+                        retryFits = 0)
+toc()  #took 11 min
+
+fit_3states_t
+
+plot(fit_3states_t)
+plotStationary(fit_3states_t, plotCI = TRUE)
+plotStates(fit_3states_t)
+plotPR(fit_3states_t, ncores = 20)  #plot of pseudo-residuals look pretty good besides SL ACF
+timeInStates(fit_3states_t, ncores = 20)
+
+
+
+#---------------------
 
 # Add state assignments to data
 dat2 <- dat2 |> 
