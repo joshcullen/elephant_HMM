@@ -119,3 +119,36 @@ ggplot(tmp2 |>
   geom_point(aes(date, value, color = sat), size = 1, alpha = 0.25) +
   theme_bw(base_size = 14) +
   facet_grid(sat ~ coord, scales = "free_y")
+
+
+
+
+## Explore how locs and times compare between sources
+tmp2 <- rbind(boop2 |> 
+               filter(str_detect(`Tag ID`, "1226717")) |> 
+               mutate(sat = "SKY") |> 
+               rename(lon = Longitude,
+                      lat = Latitude) |> 
+               arrange(date2) |> 
+               select(sat, date2, lon, lat) |> 
+               rename(date = date2),
+             foo |> 
+               filter(str_detect(Tag, "1226717")) |> 
+               mutate(sat = "AWT",
+                      date = as_datetime(`Time Stamp`),
+                      lon = as.numeric(str_remove(Longitude, "°")),
+                      lat = as.numeric(str_remove(Latitude, "°"))) |> 
+               arrange(date) |> 
+               select(sat, date, lon, lat))
+
+
+
+tmp2 |> 
+  group_by(sat) |> 
+  summarize(start = first(date))
+# 2017-09-06 is first date of AWT data
+
+
+tmp2 |> 
+  filter(as_date(date) == "2017-09-09") |> 
+  print(n = 29)
