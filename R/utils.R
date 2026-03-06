@@ -29,3 +29,8 @@ add_trans_coords <- function(data, coords, proj, new_proj) {
 }
 
 #-----------------------------------
+
+# Calculate displacement manually
+calc_disp <- function(data) {
+  sqrt((data[['x']] - data[['x']][1])^2 + (data[['y']] - data[['y']][1])^2)
+}

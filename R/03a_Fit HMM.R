@@ -11,6 +11,7 @@ library(rnaturalearth)
 library(sf)
 library(tictoc)
 library(MetBrewer)
+library(ggh4x)
 
 # source("R/utils.R")
 
@@ -19,16 +20,21 @@ library(MetBrewer)
 
 dat <- read_csv("data_processed/Regularized_tracks.csv")  #should be only males for now
 
+dat2 <- dat |> 
+  mutate(region = factor(region),
+         id = factor(id),
+         hr = hour(date),
+         yday = yday(date))
 
 # Generate color palette for tracks
 set.seed(2026)
 col.pal <- sapply(names(MetPalettes),
                   function(x) met.brewer(name = x, n = 4, type = "discrete")) |>
   as.vector() |>
-  sample(size = n_distinct(dat$id), replace = FALSE)
+  sample(size = n_distinct(dat2$id), replace = FALSE)
 
 # Viz tracks (BEFORE filtering flagged gaps)
-ggplot(dat) +
+ggplot(dat2) +
   geom_path(aes(x, y, color = factor(id))) +
   scale_color_manual(values = col.pal, guide = "none") +
   theme_bw(base_size = 14) +
@@ -42,7 +48,7 @@ ggplot(dat) +
 ###########################
 
 # For 2-state HMM
-hid1 <- MarkovChain$new(data = dat |> 
+hid1 <- MarkovChain$new(data = dat2 |> 
                         drop_na(step, angle),
                         n_states = 2)
 
@@ -51,12 +57,12 @@ dists <- list(step = "zigamma2", angle = "wrpcauchy")
 
 
 # Viz density plots of step length and displacement
-ggplot(dat) +
+ggplot(dat2) +
   geom_density(aes(step), fill = "cadetblue") +
   labs(x = "Step Length (km)") +
   theme_bw()
 
-ggplot(dat) +
+ggplot(dat2) +
   geom_density(aes(angle), fill = "firebrick") +
   labs(x = "Turning Angle (rad)") +
   theme_bw()
@@ -65,12 +71,6 @@ ggplot(dat) +
 
 
 ### Process tracks ###
-
-dat2 <- dat |> 
-  mutate(region = factor(region),
-         id = factor(id),
-         hr = hour(date),
-         yday = yday(date))
 
 # Remove bouts that had 8+ hr gaps (even-numbered bouts) and keeps NA bouts
 # dat2 <- dat |> 
@@ -85,7 +85,7 @@ ggplot(dat2) +
 
 
 
-ggplot(dat |> filter(id == 6467 & bout %in% 5:7)) +
+ggplot(dat2 |> filter(id == 6467 & bout %in% 5:7)) +
   geom_path(aes(x, y, color = factor(bout))) +
   scale_color_brewer(palette = "Set2") +
   theme_bw(base_size = 14) +
@@ -115,9 +115,7 @@ ggplot(dat2, aes(date, angle)) +  #turning angle
 # Pre-define states to set "good" initial values
 dat2 <- dat2 |>
   mutate(phase = case_when(step > 1.5 ~ 'Transit',
-                           TRUE ~ 'ARS'),
-         hr = hour(date),
-         yday = yday(date))
+                           TRUE ~ 'ARS'))
 
 ggplot(dat2, aes(date, step)) +
   geom_path(aes(group = id, color = phase)) +
@@ -236,8 +234,8 @@ ggplot(dat3 |>
 ### 3-state HMM ###
 ###################
 
-hid2 <- MarkovChain$new(data = dat |> 
-                          drop_na(step, angle),
+hid2 <- MarkovChain$new(data = dat2, #|> 
+                          # drop_na(step, angle),
                         n_states = 3)
 
 
@@ -260,9 +258,7 @@ dat2 <- dat2 |>
   mutate(phase = case_when(step < 0.5 ~ 'Encamped',
                            step > 0.5 & step < 1.5 ~ 'ARS',
                            step > 1.5 ~ 'Transit',
-                           TRUE ~ NA),
-         hr = hour(date),
-         yday = yday(date))
+                           TRUE ~ NA))
 
 ggplot(dat2, aes(date, step)) +
   geom_path(aes(group = id, color = phase)) +
@@ -293,8 +289,8 @@ dat2 |>
 # Initial observation parameters
 par0 <- list(step = list(mean = c(0.2, 1, 2.25), sd = c(0.15, 0.25, 0.75), z = c(0.001, 0, 0)),  #step length params
              angle = list(mu = c(0, 0, 0), rho = c(0.8, 0.8, 0.95)))  #turning angle params
-obs2 <- Observation$new(data = dat2 |> 
-                          drop_na(step, angle),
+obs2 <- Observation$new(data = dat2, #|> 
+                          # drop_na(step, angle),
                         dists = dists,
                         par = par0)
 fixpar <- list(obs = c("step.z.state2.(Intercept)" = NA,
@@ -344,11 +340,15 @@ state_probs <- fit_3state$state_probs()
 dat4 <- dat2 |> 
   drop_na(step, angle) |> 
   cbind(as.data.frame(state_probs)) |> 
-  mutate(states = fit_3state$viterbi(),
+  mutate(states = fit_3state$viterbi() |> 
+    recode_values(1 ~ "Encamped",
+                  2 ~ "ARS",
+                  3 ~ "Transit"),
          state_est = case_when(state1 > 0.5 ~ 'Encamped',
                                state2 > 0.5 ~ 'ARS',
                                state3 > 0.5 ~ 'Transit',
-                               TRUE ~ NA))
+                               TRUE ~ NA)) |> 
+  mutate(across(states:state_est, \(x) factor(x, levels = c('Encamped','ARS','Transit'))))
 
 
 # Plot all tracks and states
@@ -366,6 +366,13 @@ ggplot(dat4 |>
   scale_color_manual("ID", values = col.pal) +
   theme_bw(base_size = 14) +
   facet_wrap(~ region, scales = "free")
+
+# Plot states separately
+ggplot(dat4) +
+  geom_point(aes(x, y, color = factor(id)), size = 0.25, alpha = 0.6) +
+  scale_color_manual("ID", values = col.pal) +
+  theme_bw(base_size = 14) +
+  facet_grid2(state_est ~ region, scales = "free", independent = TRUE)
 
 
 

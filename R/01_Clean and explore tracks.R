@@ -51,25 +51,32 @@ mal_dat2 <- mal_dat |>
          date = dateTime,
          lon = x_geo,
          lat = y_geo) |> 
-  mutate(sex = "F",
+  mutate(temp = NA,
+         sex = "F",
          region = "Malawi")
 
 gl_dat2 <- gl_dat |> 
-  dplyr::select(`Elephant Id`, `Time Stamp`, Longitude, Latitude) |> 
+  dplyr::select(`Elephant Id`, `Time Stamp`, Longitude, Latitude, Temperature) |> 
   rename(id = `Elephant Id`,
          date = `Time Stamp`,
          lon = Longitude,
-         lat = Latitude) |> 
-  mutate(sex = "M",
+         lat = Latitude,
+         temp = Temperature) |> 
+  mutate(temp = str_remove(temp, pattern = "(?<=^..).*$") |>  #remove all but first two chars
+                     as.numeric(),
+         sex = "M",
          region = "GL TFCA")
 
 kaza_dat2 <- kaza_dat |> 
-  dplyr::select(Ptt, datetime, Longitude, Latitude) |> 
+  dplyr::select(Ptt, datetime, Longitude, Latitude, Temperature) |> 
   rename(id = Ptt,
          date = datetime,
          lon = Longitude,
-         lat = Latitude) |> 
-  mutate(sex = "M",
+         lat = Latitude,
+         temp = Temperature) |> 
+  mutate(temp = str_remove(temp, pattern = "(?<=^..).*$") |>  #remove all but first two chars
+                     as.numeric(),
+         sex = "M",
          region = "KAZA TFCA")
 
 
@@ -112,48 +119,52 @@ dat |>
 
 #### Explore temperature data for males ####
 
-# By month
-kaza_dat |> 
-  mutate(Temperature = str_extract(Temperature, "[0-9]*")) |> #convert to integer
-  mutate(month = month(date),
-         Temperature = as.integer(Temperature)) |> 
+# By datetime
+kaza_dat2 |> 
+#   mutate(Temperature = str_extract(Temperature, "[0-9]*")) |> #convert to integer
+#   mutate(month = month(date),
+#          Temperature = as.integer(Temperature)) |> 
   ggplot() +
-  geom_point(aes(month, Temperature, color = Longitude)) +
-  scale_color_viridis_c(option = "inferno") +
+  geom_point(aes(date, temp), alpha = 0.05) +
+#   scale_color_viridis_c(option = "inferno") +
   labs(title = "KAZA") +
-    theme_bw()
+  theme_bw() +
+  facet_wrap(~id, scales = "free_x")
 
-gl_dat |> 
-  mutate(Temperature = str_extract(Temperature, "[0-9]*")) |> #convert to integer
-  mutate(month = month(Date),
-         Temperature = as.integer(Temperature)) |> 
+gl_dat2 |> 
+#   mutate(Temperature = str_extract(Temperature, "[0-9]*")) |> #convert to integer
+#   mutate(#month = month(Date),
+#          Temperature = as.integer(Temperature)) |> 
   ggplot() +
-  geom_point(aes(month, Temperature, color = Longitude)) +
-  scale_color_viridis_c(option = "inferno") +
+  geom_point(aes(date, temp), alpha = 0.05) +
+#   scale_color_viridis_c(option = "inferno") +
   labs(title = "GL") +
-  theme_bw()
+  theme_bw() +
+  facet_wrap(~id, scales = "free_x")
 
 
 # By hour of day
-kaza_dat |> 
-  mutate(Temperature = str_extract(Temperature, "[0-9]*")) |> #convert to integer
-  mutate(hour = hour(datetime),
-         Temperature = as.integer(Temperature)) |> 
+kaza_dat2 |> 
+#   mutate(Temperature = str_extract(Temperature, "[0-9]*")) |> #convert to integer
+#   mutate(hour = hour(datetime),
+#          Temperature = as.integer(Temperature)) |> 
   ggplot() +
-  geom_point(aes(hour, Temperature, color = Longitude)) +
-  scale_color_viridis_c(option = "inferno") +
+  geom_point(aes(hour(date), temp, color = month(date)), alpha = 0.05) +
+  scico::scale_color_scico(palette = "romaO") +
   labs(title = "KAZA") +
-  theme_bw()
+  theme_bw() +
+  facet_wrap(~id, scales = "free_x")
 
-gl_dat |> 
-  mutate(Temperature = str_extract(Temperature, "[0-9]*")) |> #convert to integer
-  mutate(hour = hour(`Time Stamp`),
-         Temperature = as.integer(Temperature)) |> 
+gl_dat2 |> 
+#   mutate(Temperature = str_extract(Temperature, "[0-9]*")) |> #convert to integer
+#   mutate(hour = hour(`Time Stamp`),
+#          Temperature = as.integer(Temperature)) |> 
   ggplot() +
-  geom_point(aes(hour, Temperature, color = Longitude)) +
-  scale_color_viridis_c(option = "inferno") +
+  geom_point(aes(hour(date), temp, color = month(date)), alpha = 0.05) +
+  scico::scale_color_scico(palette = "romaO") +
   labs(title = "GL") +
-  theme_bw()
+  theme_bw() +
+  facet_wrap(~id, scales = "free_x")
 
 
 
