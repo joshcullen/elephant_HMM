@@ -382,5 +382,5 @@ ggplot() +
 ### Export model results ###
 ############################
 
-write_csv(dat_hmm, file = "data_processed/Regularized_tracks.csv")
+write_csv(dat_hmm2, file = "data_processed/Regularized_tracks.csv")
 

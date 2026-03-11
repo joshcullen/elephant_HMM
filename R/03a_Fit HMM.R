@@ -15,8 +15,9 @@ library(ggh4x)
 
 # source("R/utils.R")
 
-
+###################
 #### Load data ####
+###################
 
 dat <- read_csv("data_processed/Regularized_tracks.csv")  #should be only males for now
 
@@ -33,13 +34,20 @@ col.pal <- sapply(names(MetPalettes),
   as.vector() |>
   sample(size = n_distinct(dat2$id), replace = FALSE)
 
-# Viz tracks (BEFORE filtering flagged gaps)
+# Viz tracks (flagged gaps already filtered out)
 ggplot(dat2) +
   geom_path(aes(x, y, color = factor(id))) +
   scale_color_manual(values = col.pal, guide = "none") +
   theme_bw(base_size = 14) +
   facet_wrap(~ region, scales = "free")
 
+
+
+### Explore how SL changes by time-of-day
+ggplot(dat2) +
+  geom_boxplot(aes(factor(hr), step)) +
+  theme_bw(base_size = 14) +
+  facet_wrap(~region)
 
 
 
@@ -67,31 +75,6 @@ ggplot(dat2) +
   labs(x = "Turning Angle (rad)") +
   theme_bw()
 
-
-
-
-### Process tracks ###
-
-# Remove bouts that had 8+ hr gaps (even-numbered bouts) and keeps NA bouts
-# dat2 <- dat |> 
-#   filter(bout %% 2 != 0 | is.na(bout))
-
-# Viz tracks (AFTER filtering flagged gaps)
-ggplot(dat2) +
-  geom_path(aes(x, y, color = factor(id))) +
-  scale_color_manual(values = col.pal, guide = "none") +
-  theme_bw(base_size = 14) +
-  facet_wrap(~ region, scales = "free")
-
-
-
-ggplot(dat2 |> filter(id == 6467 & bout %in% 5:7)) +
-  geom_path(aes(x, y, color = factor(bout))) +
-  scale_color_brewer(palette = "Set2") +
-  theme_bw(base_size = 14) +
-  coord_fixed()
-#### NEED TO FIX HOW BOUTS ARE DEFINED; DEAL WITH THIS LATER ####
-# Current version of function to remove even-numbered bouts doesn't work as expected
 
 
 
@@ -180,8 +163,17 @@ fit_2state$hid()$delta()
 
 
 # Plot state-dependent distributions of steps and angles
-fit_2state$plot_dist("step")
-fit_2state$plot_dist("angle")
+fit_2state$plot_dist("step") +
+  coord_cartesian(ylim = c(0, 3)) +
+  labs(x = "Step Length (km)") +
+  theme_bw(base_size = 16)
+
+fit_2state$plot_dist("angle") +
+  # coord_cartesian(ylim = c(0, 2.2)) +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "none") +
+  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
+    labels = expression(-pi, -pi/2, 0, pi/2, pi))
 
 # Plot track coloured by estimated states
 fit_2state$plot_ts("x", "y") +
@@ -202,7 +194,7 @@ state_probs <- fit_2state$state_probs()
 
 # Add estimates to data
 dat3 <- dat2 |> 
-  drop_na(step, angle) |> 
+  # drop_na(step, angle) |> 
   cbind(as.data.frame(state_probs)) |> 
   mutate(states = fit_2state$viterbi(),
          state_est = case_when(state1 > 0.5 ~ 'ARS',
@@ -225,6 +217,14 @@ ggplot(dat3 |>
   scale_color_brewer("State", palette = "Set1") +
   theme_bw(base_size = 14) +
   facet_wrap(~ region, scales = "free")
+
+# Plot ID 5605
+ggplot(dat3 |> 
+         filter(id == 5605)) +
+  geom_path(aes(x, y, color = state_est, group = id), size = 0.25, alpha = 0.6) +
+  geom_point(aes(x, y, color = state_est), size = 0.25, alpha = 0.6) +
+  scale_color_brewer("State", palette = "Set1") +
+  theme_bw(base_size = 14)
 
 
 
@@ -320,8 +320,18 @@ fit_3state$hid()$delta()
 
 
 # Plot state-dependent distributions of steps and angles
-fit_3state$plot_dist("step")
-fit_3state$plot_dist("angle")
+fit_3state$plot_dist("step") +
+  coord_cartesian(ylim = c(0, 3)) +
+  labs(x = "Step Length (km)") +
+  theme_bw(base_size = 16)
+
+fit_3state$plot_dist("angle") +
+  # coord_cartesian(ylim = c(0, 2.2)) +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "none") +
+  labs(x = "Angle (rad)") +
+  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
+    labels = expression(-pi, -pi/2, 0, pi/2, pi))
 
 # Plot track coloured by estimated states
 fit_3state$plot_ts("x", "y") +
@@ -338,7 +348,7 @@ state_probs <- fit_3state$state_probs()
 
 # Add estimates to data
 dat4 <- dat2 |> 
-  drop_na(step, angle) |> 
+  # drop_na(step, angle) |> 
   cbind(as.data.frame(state_probs)) |> 
   mutate(states = fit_3state$viterbi() |> 
     recode_values(1 ~ "Encamped",
@@ -374,6 +384,14 @@ ggplot(dat4) +
   theme_bw(base_size = 14) +
   facet_grid2(state_est ~ region, scales = "free", independent = TRUE)
 
+# Plot ID 5605
+ggplot(dat4 |> 
+         filter(id == 5605)) +
+  geom_path(aes(x, y, color = state_est, group = id), size = 0.25, alpha = 0.6) +
+  geom_point(aes(x, y, color = state_est), size = 0.25, alpha = 0.6) +
+  scale_color_brewer("State", palette = "Set1") +
+  theme_bw(base_size = 14)
+
 
 
 
@@ -382,13 +400,13 @@ ggplot(dat4) +
 ### Fit 3-state model w/ covars ###
 ###################################
 
-# form_hid <- ~ s(hr, k = 4, bs = "cc") + s(yday, k = 4, bs = "cc")
-form_hid <- ~ momentuHMM:::cosinorCos(hr, period = 24) +
-  momentuHMM:::cosinorSin(hr, period = 24) +
-  momentuHMM:::cosinorCos(yday, period = 365.25) +
-  momentuHMM:::cosinorSin(yday, period = 365.25)
-hid3 <- MarkovChain$new(data = dat2 |> 
-                          drop_na(step, angle),
+form_hid <- ~ s(hr, k = 4, bs = "cc") #+ s(yday, k = 4, bs = "cc")
+# form_hid <- ~ momentuHMM:::cosinorCos(hr, period = 24) +
+#   momentuHMM:::cosinorSin(hr, period = 24) +
+#   momentuHMM:::cosinorCos(yday, period = 365.25) +
+#   momentuHMM:::cosinorSin(yday, period = 365.25)
+hid3 <- MarkovChain$new(data = dat2, #|> 
+                          # drop_na(step, angle),
                         n_states = 3,
                         formula = form_hid)
 
@@ -405,8 +423,8 @@ par0 <- list(step = list(mean = c(0.08, 0.38, 1.38),
 
 form_obs <- list(step = list(mean = ~ region),
                  angle = list(rho = ~ region))
-obs3 <- Observation$new(data = dat2 |> 
-                          drop_na(step, angle),
+obs3 <- Observation$new(data = dat2, #|> 
+                          # drop_na(step, angle),
                         dists = dists,
                         par = par0,
                         formulas = form_obs)
@@ -422,50 +440,60 @@ fit_3state_covars <- HMM$new(obs = obs3, hid = hid3, fixpar = fixpar)
 ### Fit HMM ###
 
 # Set the number of threads
-TMB::openmp(n = 4)
+# TMB::openmp(n = 4)
 
 tic()
 fit_3state_covars$fit(silent = FALSE)
-toc()  #took 4 min
+toc()  #took 1.5 hrs w/ spline
 
 fit_3state_covars
 
 # Check estimated stationary state distrib
 fit_3state_covars$hid()$delta()
-# State 1 = 0.28; State 2 = 0.52; State 3 = 0.20
+# State 1 = 0.36; State 2 = 0.48; State 3 = 0.15
 
 # Check regression coeffs on pars
 fit_3state_covars$coeff_fe()
 
 
 # Viz effect of covars
-data_plot <- dat2 |> 
-  drop_na(step, angle)
+data_plot <- dat2 #|> 
+  # drop_na(step, angle)
 data_plot$state <- factor(paste0("State ", fit_3state_covars$viterbi()))
 
-fit_3state_covars$plot("obspar", "region", i = "step.mean") +
-  geom_point(aes(x = region, y = step, fill = state, col = state),
-             data = data_plot, alpha = 0.3)
-fit_3state_covars$plot("obspar", "region", i = "angle.rho") +
-  geom_point(aes(x = region, y = angle, fill = state, col = state),
-             data = data_plot, alpha = 0.3)
+fit_3state_covars$plot("obspar", "region", i = "step.mean", covs = data.frame(hr = 12)) #+
+  # geom_point(aes(x = region, y = step, fill = state, col = state),
+  #            data = data_plot, alpha = 0.3)
+fit_3state_covars$plot("obspar", "region", i = "angle.rho", covs = data.frame(hr = 12)) #+
+  # geom_point(aes(x = region, y = angle, fill = state, col = state),
+  #            data = data_plot, alpha = 0.3)
 
 # Plot transition probabilities as functions of 'hour'
-fit_3state_covars$plot("tpm", var = "hr", n_grid = 24, covs = data.frame(yday = 180))
-fit_3state_covars$plot("delta", var = "hr", n_grid = 24, covs = data.frame(yday = 180))
+fit_3state_covars$plot("tpm", var = "hr", n_grid = 24, covs = data.frame(region = "KAZA TFCA"))
+fit_3state_covars$plot("delta", var = "hr", n_grid = 24, covs = data.frame(region = "KAZA TFCA"))
 
 # Plot transition probabilities as functions of 'yday'
-fit_3state_covars$plot("tpm", var = "yday", n_grid = 366, covs = data.frame(hr = 12))
-fit_3state_covars$plot("delta", var = "yday", n_grid = 366, covs = data.frame(hr = 12))
+# fit_3state_covars$plot("tpm", var = "yday", n_grid = 366, covs = data.frame(hr = 12))
+# fit_3state_covars$plot("delta", var = "yday", n_grid = 366, covs = data.frame(hr = 12))
 
 
 
 # Plot state-dependent distributions of steps and angles
-fit_3state_covars$plot_dist("step")
-fit_3state_covars$plot_dist("angle")
+fit_3state_covars$plot_dist("step") +
+  coord_cartesian(ylim = c(0, 3)) +
+  labs(x = "Step Length (km)") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = c(0.85, 0.8))
+
+fit_3state_covars$plot_dist("angle") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "none") +
+  labs(x = "Angle (rad)") +
+  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
+    labels = expression(-pi, -pi/2, 0, pi/2, pi))
 
 # Plot track coloured by estimated states
-fit_3state_covars$plot_ts("x", "y") +
+fit_3state_covars$plot_ts("x", "y", ) +
   geom_point(size = 0.5) +
   coord_equal()
 
@@ -479,13 +507,14 @@ state_probs <- fit_3state_covars$state_probs()
 
 # Add estimates to data
 dat5 <- dat2 |> 
-  drop_na(step, angle) |> 
+  # drop_na(step, angle) |> 
   cbind(as.data.frame(state_probs)) |> 
   mutate(states = fit_3state_covars$viterbi(),
          state_est = case_when(state1 > 0.5 ~ 'Encamped',
                                state2 > 0.5 ~ 'ARS',
                                state3 > 0.5 ~ 'Transit',
-                               TRUE ~ NA))
+                               TRUE ~ NA)) |> 
+  mutate(across(states:state_est, \(x) factor(x, levels = c('Encamped','ARS','Transit'))))
 
 
 # Plot all tracks and states
@@ -503,3 +532,161 @@ ggplot(dat5 |>
   scale_color_manual("ID", values = col.pal) +
   theme_bw(base_size = 14) +
   facet_wrap(~ region, scales = "free")
+
+# Plot ID 5605
+ggplot(dat5 |> 
+         filter(id == 5605)) +
+  geom_path(aes(x, y, color = state_est, group = id), size = 0.25, alpha = 0.6) +
+  geom_point(aes(x, y, color = state_est), size = 0.25, alpha = 0.6) +
+  scale_color_brewer("State", palette = "Set1") +
+  theme_bw(base_size = 14)
+
+
+
+
+
+
+####################################################
+### Fit 3-state model w/ covars (cosinor for hr) ###
+####################################################
+
+# form_hid <- ~ s(hr, k = 4, bs = "cc") #+ s(yday, k = 4, bs = "cc")
+form_hid <- ~ momentuHMM:::cosinorCos(hr, period = 24) +
+  momentuHMM:::cosinorSin(hr, period = 24) #+
+  # momentuHMM:::cosinorCos(yday, period = 365.25) +
+  # momentuHMM:::cosinorSin(yday, period = 365.25)
+hid4 <- MarkovChain$new(data = dat2, #|> 
+                          # drop_na(step, angle),
+                        n_states = 3,
+                        formula = form_hid)
+
+# Use values from simple 3-state model as inits
+fit_3state$par()$obspar
+
+
+# Initial observation parameters
+par0 <- list(step = list(mean = c(0.08, 0.38, 1.38),
+                         sd = c(0.08, 0.25, 0.75),
+                         z = c(0.001, 0, 0)),  #step length params
+             angle = list(mu = c(0, 0, 0),
+                          rho = c(0.37, 0.66, 0.73)))  #turning angle params
+
+form_obs <- list(step = list(mean = ~ region),
+                 angle = list(rho = ~ region))
+obs4 <- Observation$new(data = dat2, #|> 
+                          # drop_na(step, angle),
+                        dists = dists,
+                        par = par0,
+                        formulas = form_obs)
+fixpar <- list(obs = c("step.z.state2.(Intercept)" = NA,
+                       "step.z.state3.(Intercept)" = NA))  #need this since State 2 can't (computationally) have prob of exactly 0 for zero-mass
+
+### Create model object
+fit_3state_covars2 <- HMM$new(obs = obs4, hid = hid4, fixpar = fixpar)
+
+
+
+
+### Fit HMM ###
+
+# Set the number of threads
+# TMB::openmp(n = 4)
+
+tic()
+fit_3state_covars2$fit(silent = FALSE)
+toc()  #took 2.5 min using cosinor
+
+fit_3state_covars2
+
+# Check estimated stationary state distrib
+fit_3state_covars2$hid()$delta()
+# State 1 = 0.36; State 2 = 0.48; State 3 = 0.15
+
+# Check regression coeffs on pars
+fit_3state_covars2$coeff_fe()
+
+
+# Viz effect of covars
+data_plot <- dat2 #|> 
+  # drop_na(step, angle)
+data_plot$state <- factor(paste0("State ", fit_3state_covars2$viterbi()))
+
+fit_3state_covars2$plot("obspar", "region", i = "step.mean", covs = data.frame(hr = 12)) #+
+  # geom_point(aes(x = region, y = step, fill = state, col = state),
+  #            data = data_plot, alpha = 0.3)
+fit_3state_covars2$plot("obspar", "region", i = "angle.rho", covs = data.frame(hr = 12)) #+
+  # geom_point(aes(x = region, y = angle, fill = state, col = state),
+  #            data = data_plot, alpha = 0.3)
+
+# Plot transition probabilities as functions of 'hour'
+fit_3state_covars2$plot("tpm", var = "hr", n_grid = 24, covs = data.frame(region = "KAZA TFCA"))
+fit_3state_covars2$plot("delta", var = "hr", n_grid = 24, covs = data.frame(region = "KAZA TFCA"))
+
+# Plot transition probabilities as functions of 'yday'
+# fit_3state_covars$plot("tpm", var = "yday", n_grid = 366, covs = data.frame(hr = 12))
+# fit_3state_covars$plot("delta", var = "yday", n_grid = 366, covs = data.frame(hr = 12))
+
+
+
+# Plot state-dependent distributions of steps and angles
+fit_3state_covars2$plot_dist("step") +
+  coord_cartesian(ylim = c(0, 3)) +
+  labs(x = "Step Length (km)") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = c(0.85, 0.8))
+
+fit_3state_covars2$plot_dist("angle") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "none") +
+  labs(x = "Angle (rad)") +
+  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
+    labels = expression(-pi, -pi/2, 0, pi/2, pi))
+
+# Plot track coloured by estimated states
+fit_3state_covars2$plot_ts("x", "y", ) +
+  geom_point(size = 0.5) +
+  coord_equal()
+
+
+
+### Assign behavioral state estimates ###
+
+# Estimate posterior probs of state estimates
+state_probs <- fit_3state_covars2$state_probs()
+# state_est <- fit_2state$viterbi()
+
+# Add estimates to data
+dat6 <- dat2 |> 
+  # drop_na(step, angle) |> 
+  cbind(as.data.frame(state_probs)) |> 
+  mutate(states = fit_3state_covars2$viterbi(),
+         state_est = case_when(state1 > 0.5 ~ 'Encamped',
+                               state2 > 0.5 ~ 'ARS',
+                               state3 > 0.5 ~ 'Transit',
+                               TRUE ~ NA)) |> 
+  mutate(across(states:state_est, \(x) factor(x, levels = c('Encamped','ARS','Transit'))))
+
+
+# Plot all tracks and states
+ggplot(dat6) +
+  geom_path(aes(x, y, group = id), color = "grey60") +
+  geom_point(aes(x, y, color = state_est), size = 0.25, alpha = 0.6) +
+  scale_color_brewer("State", palette = "Set1") +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ region, scales = "free")
+
+# Plot only Encamped locs
+ggplot(dat6 |> 
+         filter(state_est == "Encamped")) +
+  geom_point(aes(x, y, color = factor(id)), size = 0.25, alpha = 0.6) +
+  scale_color_manual("ID", values = col.pal) +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ region, scales = "free")
+
+# Plot ID 5605
+ggplot(dat6 |> 
+         filter(id == 5605)) +
+  geom_path(aes(x, y, color = state_est, group = id), size = 0.25, alpha = 0.6) +
+  geom_point(aes(x, y, color = state_est), size = 0.25, alpha = 0.6) +
+  scale_color_brewer("State", palette = "Set1") +
+  theme_bw(base_size = 14)
