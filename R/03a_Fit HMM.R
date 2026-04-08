@@ -690,3 +690,128 @@ ggplot(dat6 |>
   geom_point(aes(x, y, color = state_est), size = 0.25, alpha = 0.6) +
   scale_color_brewer("State", palette = "Set1") +
   theme_bw(base_size = 14)
+
+
+
+
+
+###############################################
+### Plot tracks related to spatial features ###
+###############################################
+
+library(sf)
+library(terra)
+
+### GL TFCA
+
+# Load spatial layers
+gltfca_bound <- st_read("data_raw/spatial_layers/GL_TFCA/PAandTFCABoundaries/gltfca_boundary.shp")
+plot(gltfca_bound)
+
+gl_fence <- st_read("data_raw/spatial_layers/GL_TFCA/Barriers/GLTFCA_Fence/gltp_lnpCommunityBarrierFenceLine.shp")
+plot(gl_fence$geometry)
+
+moz_rds <- st_read("data_raw/spatial_layers/GL_TFCA/Barriers/Mozambique Roads/Mozambique_Roads.shp")
+plot(moz_rds$geometry)
+
+gl_hydro <- st_read("data_raw/spatial_layers/GL_TFCA/Hydrology/Hydrology/gltp_hydrologyAlign.shp")
+plot(gl_hydro$geometry)
+
+gl_rivers <- st_read("data_raw/spatial_layers/GL_TFCA/Hydrology/Rivers/gltp_riversAlign.shp")
+plot(gl_rivers$geometry)
+
+# gl_pan <- st_read("data_raw/spatial_layers/GL_TFCA/Hydrology/Pans/gltfca_poiBio_pans.shp")
+# plot(gl_pan$geometry)
+
+moz_settle <- st_read("data_raw/spatial_layers/GL_TFCA/Mozambique Settlements/MOZ_Settlements.shp")
+plot(moz_settle)
+
+
+gl_tracks <- dat6 |> 
+  filter(region == 'GL TFCA')
+
+# All states
+ggplot() +
+  geom_sf(data = gltfca_bound) +
+  geom_sf(data = gl_hydro, color = "lightblue", fill = "lightblue") +
+  geom_sf(data = moz_rds, linewidth = 1.5 / moz_rds$RDLNTYPE) +
+  geom_sf(data = moz_settle, size = 1, alpha = 0.5) +
+  geom_path(data = gl_tracks, aes(lon, lat, group = id), color = "grey60") +
+  geom_point(data = gl_tracks, aes(lon, lat, color = state_est), size = 0.25, alpha = 0.6) +
+  scale_color_brewer("State", palette = "Set1") +
+  theme_bw(base_size = 14) +
+  theme(panel.grid = element_blank()) +
+  coord_sf(xlim = range(gl_tracks$lon),
+           ylim = range(gl_tracks$lat))
+
+# Separated by state
+ggplot() +
+  geom_sf(data = gltfca_bound) +
+  geom_sf(data = gl_hydro, color = "lightblue", fill = "lightblue") +
+  # geom_sf(data = moz_rds, linewidth = (1.5 / moz_rds$RDLNTYPE)) +
+  geom_sf(data = moz_settle, size = 1, alpha = 0.25) +
+  # geom_path(data = gl_tracks, aes(lon, lat, group = id), color = "grey60") +
+  geom_point(data = gl_tracks |> 
+    filter(!is.na(state_est)), aes(lon, lat, color = state_est), size = 0.25, alpha = 0.6) +
+  scale_color_brewer("State", palette = "Set1") +
+  theme_bw(base_size = 14) +
+  theme(panel.grid = element_blank()) +
+  coord_sf(xlim = range(gl_tracks$lon),
+           ylim = range(gl_tracks$lat)) +
+  facet_wrap(~ state_est, nrow = 2)
+
+
+
+
+
+### KAZA TFCA
+
+# Load spatial layers
+kztfca_bound <- st_read("data_raw/spatial_layers/KAZA_TFCA/PA & TFCA Boundaries/kaza_tfcaBoundary.shp")
+plot(kztfca_bound$geometry)
+
+kz_wda <- st_read("data_raw/spatial_layers/KAZA_TFCA/Wildlife Dispersal Areas/kztfca_WDAs_2017.shp")
+plot(kz_wda$geometry)
+
+kz_rivers_clip <- st_read("data_raw/spatial_layers/KAZA_TFCA/Hydrology/mapstudioSADC_riversClip.shp")
+plot(kz_rivers_clip$geometry)
+
+kz_water <- st_read("data_raw/spatial_layers/KAZA_TFCA/Hydrology/t4a_features_waterbodiesClip.shp")
+plot(kz_water$geometry)
+
+zam_settle <- st_read("data_raw/spatial_layers/KAZA_TFCA/Settlements/zambia_settlements.shp")
+plot(zam_settle$geometry)
+
+
+kz_tracks <- dat6 |> 
+  filter(region == 'KAZA TFCA')
+
+# All states
+ggplot() +
+  geom_sf(data = kztfca_bound) +
+  geom_sf(data = kz_water, color = "lightblue", fill = "lightblue") +
+  geom_sf(data = kz_rivers_clip, color = "lightblue", fill = "lightblue", linewidth = (1 / as.integer(kz_rivers_clip$PPF_CLASS))) +
+  geom_sf(data = zam_settle, size = 1, alpha = 0.5) +
+  geom_path(data = kz_tracks, aes(lon, lat, group = id), color = "grey60") +
+  geom_point(data = kz_tracks, aes(lon, lat, color = state_est), size = 0.25, alpha = 0.6) +
+  scale_color_brewer("State", palette = "Set1") +
+  theme_bw(base_size = 14) +
+  theme(panel.grid = element_blank()) +
+  coord_sf(xlim = range(kz_tracks$lon),
+           ylim = range(kz_tracks$lat))
+
+# Separated by state
+ggplot() +
+  geom_sf(data = kztfca_bound) +
+  geom_sf(data = kz_water, color = "lightblue", fill = "lightblue") +
+  # geom_sf(data = kz_rivers_clip, color = "lightblue", fill = "lightblue", linewidth = (1 / as.integer(kz_rivers_clip$PPF_CLASS))) +
+  geom_sf(data = zam_settle, size = 1, alpha = 0.5) +
+  # geom_path(data = kz_tracks, aes(lon, lat, group = id), color = "grey60") +
+  geom_point(data = kz_tracks |> 
+    filter(!is.na(state_est)), aes(lon, lat, color = state_est), size = 0.25, alpha = 0.6) +
+  scale_color_brewer("State", palette = "Set1") +
+  theme_bw(base_size = 14) +
+  theme(panel.grid = element_blank()) +
+  coord_sf(xlim = range(kz_tracks$lon),
+           ylim = range(kz_tracks$lat)) +
+  facet_wrap(~ state_est, nrow = 2)
