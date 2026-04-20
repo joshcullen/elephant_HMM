@@ -10,7 +10,7 @@ library(rnaturalearth)
 library(sf)
 library(tictoc)
 library(MetBrewer)
-library(mgcv)
+# library(mgcv)
 
 source("R/utils.R")
 
@@ -378,9 +378,71 @@ ggplot() +
 
 
 
+
+###############################
+### Interpolate temperature ###
+###############################
+
+# Select non-modeled data for bulls
+dat5 <- dat4[c('GL TFCA', 'KAZA TFCA')] |> 
+  bind_rows() |> 
+  select(id, date, temp) |> 
+  mutate(type = "raw")
+
+dat_hmm3 <- dat_hmm2 |> 
+  select(id, date) |> 
+  mutate(id = as.character(id),
+         temp = NA,
+         type = "ssm")
+
+# Combine raw and modeled data
+combined <- rbind(dat5, dat_hmm3) |> 
+  arrange(id, date)
+
+temp_interp <- combined |> 
+  group_by(id) |> 
+  mutate(temperature = approx(x = date, y = temp, xout = date)$y,
+         id = as.numeric(id)) |> 
+  ungroup()
+
+# Viz interp points compared to measurements
+temp_interp |> 
+  group_by(id) |> 
+  slice(1:200) |> 
+  ungroup() |> 
+
+  ggplot() +
+  geom_point(aes(date, temperature, color = type)) +
+  scale_color_brewer(palette = "Dark2") +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ id, scales = "free_x")
+
+
+# Join interpolated temp to full SSM data
+dat_hmm4 <- dat_hmm2 |> 
+  left_join(temp_interp |> 
+              filter(type == 'ssm') |> 
+              select(id, date, temperature),
+            by = c("id","date")
+    )
+
+summary(dat_hmm4)
+
+
+# Explore relationship between temp and hour
+ggplot(dat_hmm4 |> 
+        mutate(hr = hour(date))) +
+  geom_hex(aes(hr, temperature)) +
+  scale_fill_viridis_c() +
+  theme_bw(base_size = 14) +
+  facet_wrap(~id)
+
+
+
+
 ############################
 ### Export model results ###
 ############################
 
-write_csv(dat_hmm2, file = "data_processed/Regularized_tracks.csv")
+write_csv(dat_hmm4, file = "data_processed/Regularized_tracks.csv")
 

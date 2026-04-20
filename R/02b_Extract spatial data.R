@@ -5,6 +5,8 @@ library(tidyverse)
 library(terra)
 library(tidyterra)
 library(sf)
+library(duckspatial)
+library(tictoc)
 
 
 ### Load elephant data
@@ -30,17 +32,17 @@ ndvi_vrt_dir <- "rasters/ndvi_vrt_mosaics"
 # dir.create(ndvi_vrt_dir, showWarnings = FALSE)
 
 # 4. Loop through each unique date, find the matching tiles, and build a VRT
-for (d in unique_dates) {
-  # Find all files (tile0, tile1) that match this specific date
-  date_files <- tif_files[grep(d, tif_files)]
-  reg <- unique(str_extract(basename(date_files), "^[A-Z]*"))
+# for (d in unique_dates) {
+#   # Find all files (tile0, tile1) that match this specific date
+#   date_files <- tif_files[grep(d, tif_files)]
+#   reg <- unique(str_extract(basename(date_files), "^[A-Z]*"))
   
-  # Define the output VRT filename
-  out_vrt <- file.path(ndvi_vrt_dir, paste0(reg, "_NDVI_", d, ".vrt"))
+#   # Define the output VRT filename
+#   out_vrt <- file.path(ndvi_vrt_dir, paste0(reg, "_NDVI_", d, ".vrt"))
   
-  # Create the virtual mosaic
-  vrt(date_files, out_vrt)
-}
+#   # Create the virtual mosaic
+#   vrt(date_files, out_vrt)
+# }
 
 
 # Build VRT time series stack
@@ -174,7 +176,7 @@ hfi_vrt_file <- paste0(hfi_vrt_path, "/hfi.vrt")
 
 # 3. Create the virtual mosaic
 # This single VRT will encompass all your regional tiles
-vrt(hfi_files, hfi_vrt_file)
+# vrt(hfi_files, hfi_vrt_file)
 
 
 ## Extract values
@@ -229,24 +231,104 @@ ggplot(dat2 |>
   facet_grid(region ~ year)
 
 
+# Viz map of HFI for GL TFCA
+gl_moll <- pts_mollweide |> 
+                  filter(region == 'GL TFCA')
+NAflag(hfi_rast) <- 64536  #Define "No Data" value for layer
+gl_hfi <- crop(hfi_rast, gl_moll)
+
+ggplot() +
+  geom_spatraster(data = gl_hfi / 1000) +
+  geom_sf(data = gl_moll, color = "chartreuse", pch = 21, fill = "transparent",
+          size = 0.2, alpha = 0.1) +
+  scale_fill_viridis_c("HFI (0-50)", option = "rocket") +
+  theme_bw()
+
+
+# Viz map of HFI for KAZA TFCA
+kaza_moll <- pts_mollweide |> 
+                  filter(region == 'KAZA TFCA')
+kaza_hfi <- crop(hfi_rast, kaza_moll)
+
+ggplot() +
+  geom_spatraster(data = kaza_hfi / 1000) +
+  geom_sf(data = kaza_moll, color = "chartreuse", pch = 21, fill = "transparent",
+          size = 0.2, alpha = 0.1) +
+  scale_fill_viridis_c("HFI (0-50)", option = "rocket") +
+  theme_bw()
+
+
 
 
 
 
 ### Extract distance from water features ###
 
-gl_hydro <- st_read("data_raw/spatial_layers/GL_TFCA/Hydrology/Hydrology/gltp_hydrologyAlign.shp")
-kaza_wb <- st_read("data_raw/spatial_layers/KAZA_TFCA/Hydrology/t4a_features_waterbodiesClip.shp")
-kaza_rivers <- st_read("data_raw/spatial_layers/KAZA_TFCA/Hydrology/kztfca_riversAll.shp")
+# Load water layers
+gl_hydro <- st_read("data_raw/spatial_layers/GL_TFCA/Hydrology/Hydrology/gltp_hydrologyAlign.shp") |> 
+  st_transform("+proj=utm +zone=36 +ellps=WGS84 +units=km +no_defs +south")
 
-plot(gl_hydro$geometry)
-plot(gl_pans$geometry)
+kaza_wb <- st_read("data_raw/spatial_layers/KAZA_TFCA/Hydrology/t4a_features_waterbodiesClip.shp") |> 
+  st_transform("+proj=utm +zone=35 +ellps=WGS84 +units=km +no_defs +south") |> 
+  select(OBJECTID)
+kaza_rivers <- st_read("data_raw/spatial_layers/KAZA_TFCA/Hydrology/kztfca_riversAll.shp") |> 
+  st_transform("+proj=utm +zone=35 +ellps=WGS84 +units=km +no_defs +south") |> 
+  select(OBJECTID)
+kaza_hydro <- rbind(kaza_wb, kaza_rivers)
+
 
 ggplot() +
   geom_sf(data = gl_hydro) +
   theme_bw()
 
 ggplot() +
+  # geom_sf(data = kaza_hydro, linewidth = 0.1) +
   geom_sf(data = kaza_wb) +
-  geom_sf(data = kaza_rivers, linewidth = 0.1) +
+  # geom_sf(data = kaza_rivers, linewidth = 0.1) +
   theme_bw()
+
+
+
+
+# Calculate min dist 2 water (per region)
+dat_list2 <- split(dat2, ~region)
+
+tic()
+dat3 <- pmap(list(dat = dat_list2,
+                  proj = list("+proj=utm +zone=36 +ellps=WGS84 +units=km +no_defs +south",
+                              "+proj=utm +zone=35 +ellps=WGS84 +units=km +no_defs +south"),
+                  hydro = list(gl_hydro, kaza_wb)),
+             .f = \(dat, proj, hydro) {
+               
+               dat_sf <- st_as_sf(dat, coords = c("x","y"), crs = proj, remove = FALSE)
+               dist <- ddbs_distance(dat_sf, hydro) |> 
+                 group_by(id_x) |>
+                 summarize(dist = min(distance, na.rm = TRUE)) |>
+                 collect() |> 
+                 arrange(id_x)
+               
+               dat |> 
+                 mutate(dist2water = dist$dist)
+       }, .progress = TRUE) |> 
+  bind_rows()
+toc()  #took 2.5 min
+
+summary(dat3)
+
+
+# Viz dist 2 water by yday
+dat3 |> 
+  mutate(yday = yday(date)) |>
+  
+ggplot() +
+  geom_point(aes(yday, dist2water), alpha = 0.01) +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ id)
+
+
+
+######################
+### Export dataset ###
+######################
+
+write_csv(dat3, file = "data_processed/Covar_tracks.csv")

@@ -19,7 +19,7 @@ library(ggh4x)
 #### Load data ####
 ###################
 
-dat <- read_csv("data_processed/Regularized_tracks.csv")  #should be only males for now
+dat <- read_csv("data_processed/Covar_tracks.csv")  #should be only males for now
 
 dat2 <- dat |> 
   mutate(region = factor(region),
@@ -690,6 +690,199 @@ ggplot(dat6 |>
   geom_point(aes(x, y, color = state_est), size = 0.25, alpha = 0.6) +
   scale_color_brewer("State", palette = "Set1") +
   theme_bw(base_size = 14)
+
+
+
+
+
+
+###################################
+### Fit 3-state model w/ covars ###
+###################################
+
+# form_hid <- ~ s(hr, k = 4, bs = "cc") #+ s(yday, k = 4, bs = "cc")
+form_hid <- ~ momentuHMM:::cosinorCos(hr, period = 24) +
+  momentuHMM:::cosinorSin(hr, period = 24) +
+  # momentuHMM:::cosinorCos(yday, period = 365.25) +
+  # momentuHMM:::cosinorSin(yday, period = 365.25)
+  ndvi + hfi + dist2water
+hid5 <- MarkovChain$new(data = dat2, #|> 
+                          # drop_na(step, angle),
+                        n_states = 3,
+                        formula = form_hid)
+
+# Use values from simple 3-state model as inits
+# fit_3state$par()$obspar
+
+
+# Initial observation parameters
+par0 <- list(step = list(mean = c(0.08, 0.38, 1.38),
+                         sd = c(0.08, 0.25, 0.75),
+                         z = c(0.001, 0, 0)),  #step length params
+             angle = list(mu = c(0, 0, 0),
+                          rho = c(0.37, 0.66, 0.73)))  #turning angle params
+
+form_obs <- list(step = list(mean = ~ region),
+                 angle = list(rho = ~ region))
+obs5 <- Observation$new(data = dat2, #|> 
+                          # drop_na(step, angle),
+                        dists = dists,
+                        par = par0,
+                        formulas = form_obs)
+fixpar <- list(obs = c("step.z.state2.(Intercept)" = NA,
+                       "step.z.state3.(Intercept)" = NA))  #need this since State 2 can't (computationally) have prob of exactly 0 for zero-mass
+
+### Create model object
+fit_3state_covars3 <- HMM$new(obs = obs5, hid = hid5, fixpar = fixpar)
+
+
+
+
+### Fit HMM ###
+
+# Set the number of threads
+# TMB::openmp(n = 4)
+
+tic()
+fit_3state_covars3$fit(silent = FALSE)
+toc()  #took 4 min using cosinor
+
+fit_3state_covars3
+
+# Check estimated stationary state distrib
+fit_3state_covars3$hid()$delta()
+# State 1 = 0.45; State 2 = 0.46; State 3 = 0.09
+
+# Check regression coeffs on pars
+fit_3state_covars3$coeff_fe()
+
+
+# Viz effect of covars
+data_plot <- dat2 #|> 
+  # drop_na(step, angle)
+data_plot$state <- factor(paste0("State ", fit_3state_covars3$viterbi()))
+
+fit_3state_covars3$plot("obspar", "region", i = "step.mean", covs = data.frame(hr = 12,
+                                                                               ndvi = 0.5,
+                                                                               hfi = 25,
+                                                                               dist2water = 0)) #+
+  # geom_point(aes(x = region, y = step, fill = state, col = state),
+  #            data = data_plot, alpha = 0.3)
+fit_3state_covars3$plot("obspar", "region", i = "angle.rho", covs = data.frame(hr = 12,
+                                                                               ndvi = 0.5,
+                                                                               hfi = 25,
+                                                                               dist2water = 0)) #+
+  # geom_point(aes(x = region, y = angle, fill = state, col = state),
+  #            data = data_plot, alpha = 0.3)
+
+# Plot transition probabilities as functions of 'hour'
+fit_3state_covars3$plot("tpm", var = "hr", n_grid = 24, covs = data.frame(region = "KAZA TFCA",
+                                                                          ndvi = 0.5,
+                                                                          hfi = 25,
+                                                                          dist2water = 0))
+fit_3state_covars3$plot("delta", var = "hr", n_grid = 24, covs = data.frame(region = "KAZA TFCA",
+                                                                            ndvi = 0.5,
+                                                                            hfi = 25,
+                                                                            dist2water = 0))
+
+# Plot transition probabilities as functions of 'NDVI'
+fit_3state_covars3$plot("tpm", var = "ndvi", n_grid = 197, covs = data.frame(region = "KAZA TFCA",
+                                                                            hr = 12,
+                                                                            hfi = 25,
+                                                                            dist2water = 0))
+fit_3state_covars3$plot("delta", var = "ndvi", n_grid = 197, covs = data.frame(region = "KAZA TFCA",
+                                                                            hr = 12,
+                                                                            hfi = 25,
+                                                                            dist2water = 0))
+
+# Plot transition probabilities as functions of 'HFI'
+fit_3state_covars3$plot("tpm", var = "hfi", n_grid = 14631, covs = data.frame(region = "KAZA TFCA",
+                                                                            hr = 12,
+                                                                            ndvi = 0.5,
+                                                                            dist2water = 0))
+fit_3state_covars3$plot("delta", var = "hfi", n_grid = 14631, covs = data.frame(region = "KAZA TFCA",
+                                                                            hr = 12,
+                                                                            ndvi = 0.5,
+                                                                            dist2water = 0))
+
+# Plot transition probabilities as functions of 'Dist2Water'
+fit_3state_covars3$plot("tpm", var = "dist2water", n_grid = 186220, covs = data.frame(region = "KAZA TFCA",
+                                                                            hr = 12,
+                                                                            ndvi = 0.5,
+                                                                            hfi = 25))
+fit_3state_covars3$plot("delta", var = "dist2water", n_grid = 186220, covs = data.frame(region = "KAZA TFCA",
+                                                                            hr = 12,
+                                                                            ndvi = 0.5,
+                                                                            hfi = 25))
+
+
+
+# Plot state-dependent distributions of steps and angles
+fit_3state_covars3$plot_dist("step") +
+  coord_cartesian(ylim = c(0, 3)) +
+  labs(x = "Step Length (km)") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = c(0.85, 0.8))
+
+fit_3state_covars3$plot_dist("angle") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "none") +
+  labs(x = "Angle (rad)") +
+  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
+    labels = expression(-pi, -pi/2, 0, pi/2, pi))
+
+# Plot track coloured by estimated states
+fit_3state_covars3$plot_ts("x", "y", ) +
+  geom_point(size = 0.5) +
+  coord_equal()
+
+
+
+### Assign behavioral state estimates ###
+
+# Estimate posterior probs of state estimates
+state_probs <- fit_3state_covars3$state_probs()
+# state_est <- fit_2state$viterbi()
+
+# Add estimates to data
+dat7 <- dat2 |> 
+  # drop_na(step, angle) |> 
+  # cbind(as.data.frame(state_probs)) |> 
+  mutate(states = fit_3state_covars3$viterbi()#,
+        #  state_est = case_when(state1 > 0.5 ~ 'Encamped',
+        #                        state2 > 0.5 ~ 'ARS',
+        #                        state3 > 0.5 ~ 'Transit',
+        #                        TRUE ~ NA)
+                              ) #|> 
+  # mutate(across(states:state_est, \(x) factor(x, levels = c('Encamped','ARS','Transit'))))
+
+
+# Plot all tracks and states
+ggplot(dat7) +
+  geom_path(aes(x, y, group = id), color = "grey60") +
+  geom_point(aes(x, y, color = factor(states)), size = 0.25, alpha = 0.6) +
+  scale_color_brewer("State", palette = "Set1") +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ region, scales = "free")
+
+# Plot only Encamped locs
+ggplot(dat7 |> 
+         filter(state_est == "Encamped")) +
+  geom_point(aes(x, y, color = factor(id)), size = 0.25, alpha = 0.6) +
+  scale_color_manual("ID", values = col.pal) +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ region, scales = "free")
+
+# Plot ID 5605
+ggplot(dat7 |> 
+         filter(id == 5605)) +
+  geom_path(aes(x, y, color = factor(states), group = id), size = 0.25, alpha = 0.6) +
+  geom_point(aes(x, y, color = factor(states)), size = 0.25, alpha = 0.6) +
+  scale_color_brewer("State", palette = "Set1") +
+  theme_bw(base_size = 14)
+
+
+
 
 
 
