@@ -74,6 +74,34 @@ ggplot() +
   facet_wrap(~lyr)
 
 
+### Calculate rate of change in NDVI (per 10-day period)
+
+# Calculate the difference between consecutive layers
+# we subtract layers 1 to (n-1) from layers 2 to n
+diff_stack <- ndvi_stack |> 
+  map(~{.x[[2:nlyr(.x)]] - .x[[1:(nlyr(.x) - 1)]]})
+
+# Divide by the time interval (10 days) to get the daily rate of change
+# This standardizes the metric
+# roc_stack <- map(diff_stack, ~{.x / 10})
+
+ggplot() + 
+  tidyterra::geom_spatraster(data = diff_stack[["KAZA"]][[1:4]]) + 
+  scale_fill_gradientn(
+    colors = wesanderson::wes_palette("Zissou1", 100, type = "continuous"),
+    values = scales::rescale(c(min(values(diff_stack$KAZA[[1:4]]), na.rm=TRUE),
+                               0,
+                               max(values(diff_stack$KAZA[[1:4]]), na.rm=TRUE)
+                              )),
+    limits = c(min(values(diff_stack$KAZA[[1:4]]), na.rm=TRUE),
+               max(values(diff_stack$KAZA[[1:4]]), na.rm=TRUE)),
+    name = "NDVI Change",
+    na.value = "transparent"
+  ) +
+  theme_bw() + 
+  facet_wrap(~lyr)
+
+
 
 ### Extract NDVI values for closest date
 
@@ -104,7 +132,8 @@ unique_target_layers <- map(dat_list,
 dat_list <- dat_list |> 
   map(~{
     .x |> 
-      mutate(ndvi = NA)
+      mutate(ndvi = NA,
+             diff_ndvi = NA)
   })
 
 
@@ -126,11 +155,13 @@ for (r in reg) {
     
     # Extract values directly from the specific raster layer
     # We use ID = FALSE to return just a vector of values
-    vals <- extract(ndvi_stack[[r]][[i]], xy_matrix)
+    ndvi_vals <- extract(ndvi_stack[[r]][[i]], xy_matrix)
+    diff_vals <- extract(diff_stack[[r]][[i]], xy_matrix)
     
     # Assign the values back to those specific rows in the main dataframe
     # Check if vals is a dataframe/matrix and extract the first column
-    df$ndvi[row_indices] <- vals[, 1] 
+    df$ndvi[row_indices] <- ndvi_vals[, 1] 
+    df$diff_ndvi[row_indices] <- diff_vals[, 1] 
   }
 
   dat_list[[r]] <- df
@@ -157,6 +188,23 @@ ggplot(dat2 |>
   theme_bw(base_size = 16) +
   facet_grid(region ~ year)
 
+
+
+# Viz change in NDVI by region
+ggplot(dat2) +
+  geom_density(aes(diff_ndvi, fill = region), alpha = 0.6) +
+  geom_rug(aes(diff_ndvi, color = region), alpha = 0.6, linewidth = 0.2) +
+  scale_fill_brewer("Region", palette = "Dark2") +
+  theme_bw(base_size = 16)
+
+# Viz change in NDVI by yday
+ggplot(dat2 |> 
+  mutate(yday = yday(date),
+         year = year(date))) +
+  geom_path(aes(yday, diff_ndvi, color = region, group = id), linewidth = 0.25, alpha = 0.5) +
+  scale_color_brewer("Region", palette = "Dark2", guide = "none") +
+  theme_bw(base_size = 16) +
+  facet_grid(region ~ year)
 
 
 
