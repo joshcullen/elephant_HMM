@@ -375,8 +375,191 @@ ggplot() +
 
 
 
+
+
+### Extract distance from ESW ###
+
+# 1. List all raw tif files
+esw_dir <- "rasters/ESW_10m"
+esw_files <- list.files(esw_dir, pattern = "tif$", full.names = TRUE)
+reg <- unique(str_extract(basename(esw_files), "^[A-Z]*"))
+
+# 2. Extract unique date strings from the filenames (e.g., "2022-03")
+date_strings <- str_extract(basename(esw_files), "\\d{4}-\\d{2}")
+unique_dates <- unique(date_strings)
+
+# 3. Create a directory to store the lightweight VRT files
+esw_vrt_dir <- "rasters/esw_vrt_mosaics"
+# dir.create(esw_vrt_dir, showWarnings = FALSE)
+
+# 4. Loop through each unique date and region, find the matching tiles, and build a VRT
+# for (r in reg) {
+  
+#   # Filter raw files belonging ONLY to the current region
+#   r_files <- esw_files[grep(paste0("^", r), basename(esw_files))]
+  
+#   # Find the unique months available for this specific region
+#   r_dates <- unique(str_extract(basename(r_files), "\\d{4}-\\d{2}"))
+  
+#   message(sprintf("Processing VRTs for Region: %s (%d months found)", r, length(r_dates)))
+  
+#   for (d in r_dates) {
+#     # Filter files matching this specific month AND region
+#     date_files <- r_files[grep(d, basename(r_files))]
+    
+#     # Define the isolated output VRT filename
+#     out_vrt <- file.path(esw_vrt_dir, paste0(r, "_ESW_", d, ".vrt"))
+    
+#     # Create the virtual mosaic safely
+#     terra::vrt(date_files, out_vrt, overwrite = TRUE)
+#   }
+# }
+# message("VRT generation complete!")
+
+
+# Build VRT time series stack
+# reg <- unique(str_extract(basename(esw_files), "^[A-Z]*"))
+esw_stack <- vector("list", length = 2) |> 
+  set_names(reg)
+
+for (r in reg) {
+  vrt_files <- list.files(esw_vrt_dir, pattern = r, full.names = TRUE) |> 
+    sort()
+
+  # Stack into single SpatRaster
+  esw_stack[[r]] <- rast(vrt_files)
+  
+  # Assign actual Date attributes to the layers
+  vrt_dates_str <- str_extract(basename(vrt_files), "\\d{4}-\\d{2}")
+  raster_dates <- as.Date(paste0(vrt_dates_str, "-01"), format = "%Y-%m-%d")
+  time(esw_stack[[r]]) <- raster_dates
+  names(esw_stack[[r]]) <- paste0("ESW_", vrt_dates_str)
+}
+
+ggplot() + 
+  tidyterra::geom_spatraster(data = esw_stack[["GL"]][[1:4]]) + 
+  scale_fill_viridis_c() +
+  theme_bw() + 
+  facet_wrap(~lyr)
+
+ggplot() + 
+  tidyterra::geom_spatraster(data = esw_stack[["KAZA"]][[1:4]]) + 
+  scale_fill_viridis_c() +
+  theme_bw() + 
+  facet_wrap(~lyr)
+
+
+
+
+# Calculate min dist 2 water (per region)
+dat_list2 <- dat |> 
+   mutate(ym = str_replace(date, "\\d{2}$", "01"),
+          .after = date) |> 
+   split(~region)
+
+tic()
+dat3 <- pmap(list(dat = dat_list2,
+                  proj = list("+proj=utm +zone=36 +ellps=WGS84 +units=km +no_defs +south",
+                              "+proj=utm +zone=35 +ellps=WGS84 +units=km +no_defs +south"),
+                  hydro = esw_stack),
+             .f = \(dat, proj, hydro) {
+               
+               # --- INNER LOOP: Split regional data by month ---
+               dat |> 
+                 split(~ym) |> 
+                 map_dfr(\(month_chunk) {
+                   
+                   month <- unique(month_chunk$ym)
+                  #  layer_name <- paste0("ESW_", month)
+                   
+                   # Safety check: if month layer is missing, return NAs
+                   if (!(month %in% time(hydro))) {
+                     return(mutate(month_chunk, dist2water = NA))
+                   }
+                   
+                   # Convert points to sf to get their bounding box
+                   pts_sf <- st_as_sf(month_chunk, coords = c("x", "y"), crs = proj, remove = FALSE)
+                   
+                   # Create buffered bbox (50km) for raster cropping
+                   pts_bbox <- st_bbox(pts_sf) |> 
+                     st_as_sfc() |> 
+                     st_buffer(dist = 50) |> 
+                     st_transform(4326)
+                   
+                   # Isolate and crop the raster layer
+                   r_layer <- hydro[[time(hydro) == month]]
+                   r_cropped <- terra::crop(r_layer, pts_bbox)
+                   
+                   # Isolate water (1) and convert land (0) to NA, then vectorize
+                   water_only <- ifel(r_cropped == 1, 1, NA)
+                   water_vect <- as.polygons(water_only) |> 
+                     st_as_sf()
+                   
+                   # If no water is found in the cropped area, return NAs
+                   if (nrow(water_vect) == 0) {
+                     return(mutate(month_chunk, dist2water = NA))
+                   }
+                   
+                   # Reproject water to match points (UTM km)
+                   water_sf_proj <- st_transform(water_vect, crs = proj)
+                   
+                   # Duckspatial distance calculation
+                   dist_df <- ddbs_distance(pts_sf, water_sf_proj) |> 
+                     group_by(id_x) |>
+                     summarize(dist = min(distance, na.rm = TRUE)) |>
+                     collect() |> 
+                     arrange(id_x)
+                   
+                   # Append distances and return chunk
+                   month_chunk |> 
+                     mutate(dist2water = dist_df$dist)
+                   
+                 }) # End of inner map_dfr
+               
+             }, .progress = TRUE) |> 
+  bind_rows()
+toc()  #took 49 min
+
+
+
+
+### Calculate ESW recurrence ###
+
+# GL
+tic()
+gl_eswr <- sum(esw_stack$GL)
+toc()  #took 4.5 min
+
+tic()
+gl_eswr <- gl_eswr / nlyr(esw_stack$GL)
+toc()  #10 sec
+
+ggplot() +
+  geom_spatraster(data = gl_eswr) +
+  scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
+  theme_bw()
+
+#KAZA
+tic()
+kz_eswr <- sum(esw_stack$KAZA)
+toc()  #took 3.75 min
+
+tic()
+kz_eswr <- kz_eswr / nlyr(esw_stack$KAZA)
+toc()  #10 sec
+
+ggplot() +
+  geom_spatraster(data = kz_eswr) +
+  scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
+  theme_bw()
+
+
+
 ######################
 ### Export dataset ###
 ######################
 
 write_csv(dat3, file = "data_processed/Covar_tracks.csv")
+
+writeRaster(gl_eswr, "rasters/GL_ESWr.tif")
+writeRaster(kz_eswr, "rasters/KAZA_ESWr.tif")
