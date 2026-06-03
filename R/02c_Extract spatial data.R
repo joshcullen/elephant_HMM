@@ -452,7 +452,7 @@ ggplot() +
 
 
 # Calculate min dist 2 water (per region)
-dat_list2 <- dat |> 
+dat_list2 <- dat2 |> 
    mutate(ym = str_replace(date, "\\d{2}$", "01"),
           .after = date) |> 
    split(~region)

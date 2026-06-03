@@ -47,7 +47,9 @@ plot_hmm_effect <- function(model,
                             n_post = 0,
                             level = 0.95,
                             data = NULL,
-                            group = NULL) { # NEW: Added group argument
+                            group = NULL,
+                            state_names = NULL,
+                            rug = FALSE) {
   
   what <- match.arg(what)
   
@@ -86,18 +88,35 @@ plot_hmm_effect <- function(model,
       n_s <- dim(p)[1]
       n_obs <- dim(p)[3]
       mat <- matrix(aperm(p, c(3, 1, 2)), nrow = n_obs)
-      from_seq <- rep(1:n_s, times = n_s)
-      to_seq <- rep(1:n_s, each = n_s)
+      
+      # Validate and fall back to numbers if names don't match state count
+      s_labels <- if (!is.null(state_names) && length(state_names) == n_s) {
+        state_names
+      } else {
+        1:n_s
+      }
+      
+      from_seq <- rep(s_labels, times = n_s)
+      to_seq <- rep(s_labels, each = n_s)
       colnames(mat) <- paste0(from_seq, "->", to_seq)
       return(as.data.frame(mat))
     } else {
-      return(as.data.frame(p))
+      mat <- as.data.frame(p)
+      n_s <- ncol(mat)
+      
+      if (!is.null(state_names) && length(state_names) == n_s) {
+        colnames(mat) <- state_names
+      }
+      return(mat)
     }
   }
   
+  # Define dynamic color targeting based on the plot type
+  color_target <- if (what == "tpm") "to" else "term"
+  legend_label <- if (what == "delta") "State" else "To State"
+  
   # No CI case
   if (!is.list(pred)) {
-    # NEW: Safely bind predictions directly to the matching newdata rows
     df <- bind_cols(newdata, reshape_pred(pred))
     
     long <- df |>
@@ -112,10 +131,22 @@ plot_hmm_effect <- function(model,
         separate(term, into = c("from", "to"), sep = "->", remove = FALSE)
     }
     
-    p_out <- ggplot(long, aes(x = .data[[var]], y = mle, color = term)) +
+    p_out <- ggplot(long, aes(x = .data[[var]], y = mle, color = .data[[color_target]])) +
       geom_line(linewidth = 1) +
-      labs(x = var, y = what, color = if (what == "delta") "State" else "Transition") +
+      labs(x = var, y = what, color = legend_label) +
       theme_bw()
+    
+    # NEW: Add rug plot layer before faceting
+    if (rug) {
+      p_out <- p_out + geom_rug(
+        data = data,
+        aes(x = .data[[var]]),
+        inherit.aes = FALSE,
+        sides = "b",
+        alpha = 0.4,
+        color = "gray30"
+      )
+    }
     
     if (!is.null(group)) {
       p_out <- p_out + facet_wrap(vars(.data[[group]]))
@@ -126,7 +157,6 @@ plot_hmm_effect <- function(model,
   # CI case: pred should have mle, lcl, ucl
   df <- bind_rows(
     lapply(names(pred), function(type) {
-      # NEW: Direct column binding retains perfect row-alignment
       bind_cols(newdata, reshape_pred(pred[[type]])) |>
         pivot_longer(
           cols = -all_of(names(newdata)),
@@ -143,30 +173,40 @@ plot_hmm_effect <- function(model,
       separate(term, into = c("from", "to"), sep = "->", remove = FALSE)
   }
   
-  # Set up base plot
-  p_out <- ggplot(df, aes(x = .data[[var]], y = mle, color = term, fill = term)) +
+  p_out <- ggplot(df, aes(x = .data[[var]], y = mle, 
+                          color = .data[[color_target]], 
+                          fill = .data[[color_target]])) +
     geom_line(linewidth = 1) +
     geom_ribbon(aes(ymin = lcl, ymax = ucl), alpha = 0.2, color = NA) +
     labs(
       x = var,
       y = what,
-      color = if (what == "delta") "State" else "Transition",
-      fill = if (what == "delta") "State" else "Transition"
+      color = legend_label,
+      fill = legend_label
     ) +
     theme_bw()
   
-  # --- NEW: Smart Faceting UI Layouts ---
+  # NEW: Add rug plot layer before faceting
+  if (rug) {
+    p_out <- p_out + geom_rug(
+      data = data,
+      aes(x = .data[[var]]),
+      inherit.aes = FALSE,
+      sides = "b", 
+      alpha = 0.4,
+      color = "gray30"
+    )
+  }
+  
+  # Faceting UI Layouts
   if (!is.null(group)) {
     if (what == "tpm") {
-      # For TPM: Rows = From State, Columns = Season (highly structured!)
-      p_out <- p_out + facet_grid(from ~ .data[[group]], 
-                                  labeller = labeller(from = label_both))
+      p_out <- p_out + facet_grid(from ~ .data[[group]])
     } else {
-      # For Delta: Side-by-side seasonal panels
       p_out <- p_out + facet_wrap(vars(.data[[group]]))
     }
   } else if (what == "tpm") {
-    p_out <- p_out + facet_wrap(~ from, labeller = labeller(from = label_both))
+    p_out <- p_out + facet_wrap(~ from)
   }
   
   return(p_out)

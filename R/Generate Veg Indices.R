@@ -9,6 +9,7 @@ library(xts)
 library(dygraphs)
 library(leaflet)
 library(terra)
+library(tidyterra)
 
 
 
@@ -53,19 +54,24 @@ gl_datetime <- '2022-03-01T00:00:00Z/2022-03-31T23:59:59Z'
 
 
 # Query STAC endpoint
-items <- s |>
+initial_query <- s |>
     stac_search(collections = HLS_col,
                 bbox = gl_bbox2,
                 datetime = gl_datetime,
                 limit = 100) |>
     post_request()
-print(items)
+print(initial_query)
+
+# 2. Automatically loop through and fetch all remaining pages (the full 599)
+all_items <- initial_query |> 
+  items_fetch()
+print(all_items)
 
 # Look what's inside product query
-items$features[[1]]
+all_items$features[[1]]
 
 # And view assets of each item
-assets <- items_assets(items)
+assets <- items_assets(all_items)
 print(assets)
 
 
@@ -76,7 +82,7 @@ plot(browse)
 
 
 # Store results in 'sf' format
-sf_items <- items_as_sf(items)
+sf_items <- items_as_sf(all_items)
 View(sf_items)
 
 ggplot() +
@@ -87,7 +93,7 @@ ggplot() +
 
 
 # Retrieve Granule ID for each feature
-granule_id <- sapply(items$features, function(feature) feature$id)
+granule_id <- sapply(all_items$features, function(feature) feature$id)
 # Add as first column in sf_items
 sf_items <- cbind(granule = granule_id, sf_items)
 View(sf_items)
@@ -106,7 +112,7 @@ extract_asset_urls <- function(feature) {
     sapply(bands, function(band) feature$assets[[band]]$href)
 }
 # Retrieve Asset URLs for each feature using our extract_asset_urls function and transpose them to columns
-asset_urls <- t(sapply(items$features, extract_asset_urls))
+asset_urls <- t(sapply(all_items$features, extract_asset_urls))
 View(asset_urls)
 
 
@@ -116,7 +122,7 @@ sf_items <- cbind(sf_items, asset_urls)
 View(sf_items)
 
 # Filter based on cloud cover
-sf_items2 <- sf_items[sf_items$eo.cloud_cover < 20,]  #lower than 20%
+sf_items2 <- sf_items[sf_items$eo.cloud_cover < 75,]  #lower than 30%
 # Reset Row Indices
 row.names(sf_items2) <- NULL
 View(sf_items2)
@@ -132,11 +138,11 @@ ggplot() +
 
 ### Query data ###
 
-setGDALconfig("GDAL_HTTP_UNSAFESSL", value = "YES")
-setGDALconfig("GDAL_HTTP_COOKIEFILE", value = ".rcookies")
-setGDALconfig("GDAL_HTTP_COOKIEJAR", value = ".rcookies")
-setGDALconfig("GDAL_DISABLE_READDIR_ON_OPEN", value = "EMPTY_DIR")
-setGDALconfig("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", value = "TIF")
+# setGDALconfig("GDAL_HTTP_UNSAFESSL", value = "YES")
+# setGDALconfig("GDAL_HTTP_COOKIEFILE", value = ".rcookies")
+# setGDALconfig("GDAL_HTTP_COOKIEJAR", value = ".rcookies")
+# setGDALconfig("GDAL_DISABLE_READDIR_ON_OPEN", value = "EMPTY_DIR")
+# setGDALconfig("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", value = "TIF")
 
 # This function reads an HLS scene from a URL, applies the scale factor if necessary, and optionally crops and
 # masks the scene based on a polygon. It requries the above GDAL configurations and a .netrc file. A .netrc
@@ -193,12 +199,12 @@ calculate_MSAVI <- function(nir, red){
   return(msavi)
 }
 
-# Calculate NDVI For All of our Scenes
-ndvi_stack <- mapply(calculate_NDVI, nir_stack, red_stack, SIMPLIFY = FALSE)
+# Calculate MSAVI For All of our Scenes
+msavi_stack <- mapply(calculate_MSAVI, nir_stack, red_stack, SIMPLIFY = FALSE)
 # Rename the Scenes in our List
-names(ndvi_stack) <- sf_items2$datetime
+names(msavi_stack) <- as_date(sf_items2$datetime)
 # Create a single Rast Object from our list
-ndvi_stacks <- terra::rast(ndvi_stack)
+# msavi_stacks <- terra::rast(msavi_stack)
 
 
 # Create a color palette 
@@ -206,7 +212,7 @@ pal <- colorNumeric(terrain.colors(n = 100), c(0,1) ,na.color = "transparent", r
 
 leaflet() |> 
     addProviderTiles(providers$Esri.WorldImagery) |>
-    addRasterImage(ndvi_stack[[1]], color = pal, opacity = 1) |>
+    addRasterImage(msavi_stack[[1]], color = pal, opacity = 1) |>
     addPolygons(data = gl_roi, fill = FALSE) |>
     addMiniMap(zoomLevelFixed = 5) |>
     leaflet::addLegend(pal = pal, values = c(0,1), title = "NDVI")
@@ -240,17 +246,55 @@ plot(qmask)
 qmask_stack <- lapply(fmask_stack, build_mask, selected_bit_nums=selected_bit_nums)
 
 # Apply Mask to NDVI using NA Values
-ndvi_masked <- mapply(function(x, y) {
+msavi_masked <- mapply(function(x, y) {
   mask(x, y, maskvalue = TRUE, updatevalue = NA)
-}, ndvi_stack, qmask_stack, SIMPLIFY = FALSE)
+}, msavi_stack, qmask_stack, SIMPLIFY = FALSE)
 
-ndvi_masked <- rast(ndvi_masked)
 
-plot(ndvi_masked[[23]])
+
+plot(msavi_masked[[23]])
 
 leaflet() |> 
     addProviderTiles(providers$Esri.WorldImagery) |>
-    addRasterImage(project(ndvi_masked[[23]], 'epsg:4326'), color = pal, opacity = 1) |>
+    addRasterImage(msavi_masked[[23]] |> 
+      project('epsg:4326') |> 
+      aggregate(fact = 2, fun = "mean"), color = pal, opacity = 1) |>
     addPolygons(data = gl_roi, fill = FALSE) |>
     addMiniMap(zoomLevelFixed = 5) |>
     leaflet::addLegend(pal = pal, values = c(0,1), title = "NDVI")
+
+
+# 1. Define your target CRS (Let's use UTM Zone 35N / EPSG:32635)
+target_crs <- "EPSG:32635"
+
+# 2. Iterate through your list of tiles and reproject if necessary
+# Assuming 'msavi_masked' is a standard R list of SpatRasters
+projected_list <- lapply(msavi_masked, function(tile) {
+  
+  # Check if the tile's CRS is different from the target
+  # We use same.crs() to safely compare them
+  if (!same.crs(tile, target_crs)) {
+    # Project the tile to the new CRS. 
+    # Use method = "near" for discrete data or "bilinear" for continuous (like MSAVI/NDVI)
+    return(project(tile,
+      target_crs,
+      method = "bilinear",
+      res = 30,          # FORCE 30m resolution
+      origin = c(0, 0)   # FORCE grid alignment
+      ))
+  } else {
+    return(tile)
+  }
+})
+
+
+msavi_masked2 <- mosaic(sprc(projected_list), fun = "mean")
+
+
+ggplot() +
+  geom_spatraster(data = project(msavi_masked2, 'epsg:4326')) +
+  scale_fill_viridis_c("MSAVI") +
+  geom_spatvector(data = gl_roi, fill = NA, color = "blue") +
+  theme_bw()
+
+
