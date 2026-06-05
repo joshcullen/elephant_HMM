@@ -555,6 +555,16 @@ ggplot() +
 
 
 
+### Remove 0s from ESW layers prior to export
+tic()
+gl_esw <- ifel(esw_stack[["GL"]] == 0, NA, 1)
+toc()  #took 1.4 hrs
+
+tic()
+kz_esw <- ifel(esw_stack[["KAZA"]] == 0, NA, 1)
+toc()  #took 1.1 hrs
+
+
 ######################
 ### Export dataset ###
 ######################
@@ -563,3 +573,6 @@ write_csv(dat3, file = "data_processed/Covar_tracks.csv")
 
 writeRaster(gl_eswr, "rasters/GL_ESWr.tif")
 writeRaster(kz_eswr, "rasters/KAZA_ESWr.tif")
+
+writeRaster(gl_esw, "rasters/GL_Monthly_ESW.tif")
+writeRaster(kz_esw, "rasters/KAZA_Monthly_ESW.tif")

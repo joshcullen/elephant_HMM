@@ -206,7 +206,7 @@ fit1
 
 # Check estimated stationary state distrib
 fit1$hid()$delta()
-# State 1 = 0.33; State 2 = 0.49; State 3 = 0.18
+# State 1 = 0.48; State 2 = 0.44; State 3 = 0.08
 
 
 # Check regression coeffs on pars
