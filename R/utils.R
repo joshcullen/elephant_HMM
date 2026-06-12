@@ -75,6 +75,12 @@ plot_hmm_effect <- function(model,
   # This creates all combinations of your covariates (including multiple seasons) and x
   newdata <- dplyr::cross_join(covs_df, grid_df)
   
+  # If the target variable is 'hour', automatically generate the synced trig terms
+  if (var == "hr") {
+    newdata$cos_hr <- cos(2 * pi * newdata$hr / 24)
+    newdata$sin_hr <- sin(2 * pi * newdata$hr / 24)
+  }
+  
   pred <- model$predict(
     what = what,
     newdata = newdata,
@@ -137,7 +143,7 @@ plot_hmm_effect <- function(model,
       theme_bw()
     
     # NEW: Add rug plot layer before faceting
-    if (rug) {
+    if (rug && !is.null(data[[var]])) { # Added safety check for rug
       p_out <- p_out + geom_rug(
         data = data,
         aes(x = .data[[var]]),
@@ -187,12 +193,12 @@ plot_hmm_effect <- function(model,
     theme_bw()
   
   # NEW: Add rug plot layer before faceting
-  if (rug) {
+  if (rug && !is.null(data[[var]])) { # Added safety check for rug
     p_out <- p_out + geom_rug(
       data = data,
       aes(x = .data[[var]]),
       inherit.aes = FALSE,
-      sides = "b", 
+      sides = "b",
       alpha = 0.4,
       color = "gray30"
     )
@@ -207,6 +213,117 @@ plot_hmm_effect <- function(model,
     }
   } else if (what == "tpm") {
     p_out <- p_out + facet_wrap(~ from)
+  }
+  
+  return(p_out)
+}
+
+#----------------------------
+
+# Function to plot marginal effects for observation params
+plot_obs_marginals <- function(hmm_model, 
+                               data, 
+                               var, 
+                               covs, 
+                               target_par = "step.mean", 
+                               group = NULL,
+                               state_names = NULL,
+                               n_grid = 100,
+                               n_post = 500) {
+  
+  # 1. Build the Prediction Grid dynamically based on 'var'
+  # Check if the target variable is categorical
+  is_categorical <- is.character(data[[var]]) || is.factor(data[[var]])
+  
+  if (is_categorical) {
+    x <- na.omit(unique(data[[var]])) # Extract unique categories
+  } else {
+    x <- seq(
+      min(data[[var]], na.rm = TRUE),
+      max(data[[var]], na.rm = TRUE),
+      length.out = n_grid
+    )
+  }
+  
+  covs_df <- as.data.frame(covs)
+  grid_df <- data.frame(x)
+  names(grid_df) <- var
+  
+  # Create all combinations of your covariates and x
+  predict_df <- dplyr::cross_join(covs_df, grid_df)
+  
+  # Dynamic time-of-day trigonometry (just in case you evaluate 'hour' here too)
+  if (var == "hr") {
+    predict_df$cos_hr <- cos(2 * pi * predict_df$hr / 24)
+    predict_df$sin_hr <- sin(2 * pi * predict_df$hr / 24)
+  }
+  
+  # 2. Predict the Observation Parameters (3D Array Output)
+  obs_preds <- hmm_model$predict(what = "obspar", 
+                                 newdata = predict_df, 
+                                 n_post = n_post)
+  
+  # 3. Slice and Wrangle the 3D Arrays
+  df_mle <- as.data.frame(t(obs_preds$mle[target_par, , ]))
+  df_lcl <- as.data.frame(t(obs_preds$lcl[target_par, , ]))
+  df_ucl <- as.data.frame(t(obs_preds$ucl[target_par, , ]))
+  
+  # Apply custom state names if provided, otherwise default to State 1, State 2, etc.
+  if (!is.null(state_names) && length(state_names) == ncol(df_mle)) {
+    s_names <- state_names
+  } else {
+    s_names <- paste("State", 1:ncol(df_mle))
+  }
+  
+  colnames(df_mle) <- s_names
+  colnames(df_lcl) <- s_names
+  colnames(df_ucl) <- s_names
+  
+  # Bind the predictions back to the original grid and pivot long
+  df_mle_long <- bind_cols(predict_df, df_mle) |> 
+    pivot_longer(cols = all_of(s_names), names_to = "state", values_to = "estimate")
+  
+  df_lcl_long <- bind_cols(predict_df, df_lcl) |> 
+    pivot_longer(cols = all_of(s_names), names_to = "state", values_to = "lower")
+  
+  df_ucl_long <- bind_cols(predict_df, df_ucl) |> 
+    pivot_longer(cols = all_of(s_names), names_to = "state", values_to = "upper")
+  
+  # 4. Stitch everything into one final plotting dataframe
+  plot_data <- df_mle_long |> 
+    mutate(
+      lower = df_lcl_long$lower,
+      upper = df_ucl_long$upper
+    )
+  
+  # 5. Generate the Plot dynamically
+  p_out <- ggplot(plot_data, aes(x = .data[[var]], y = estimate, color = state))
+  
+  if (is_categorical) {
+    # Use dodged points and error bars for categorical variables
+    p_out <- p_out +
+      geom_point(position = position_dodge(width = 0.4), size = 3) +
+      geom_errorbar(aes(ymin = lower, ymax = upper), 
+                    position = position_dodge(width = 0.4), width = 0.2, linewidth = 1)
+  } else {
+    # Use lines and ribbons for continuous variables
+    p_out <- p_out +
+      geom_ribbon(aes(ymin = lower, ymax = upper, fill = state), alpha = 0.2, color = NA) +
+      geom_line(linewidth = 1)
+  }
+  
+  p_out <- p_out +
+    labs(
+      title = "Marginal Effects on Observation Parameters",
+      subtitle = paste("Effect of", var, "on", target_par),
+      x = var,
+      y = paste("Estimated", target_par)
+    ) +
+    theme_minimal()
+  
+  # Add dynamic faceting if a group variable is provided
+  if (!is.null(group)) {
+    p_out <- p_out + facet_wrap(vars(.data[[group]]))
   }
   
   return(p_out)
