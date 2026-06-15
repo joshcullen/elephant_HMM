@@ -1065,8 +1065,9 @@ plot_hmm_effect(
     szn = c("Dry", "Wet"),
     ndvi = 1,
     hfi = 0,
-    cos_hr = 0, #avg time (set to -1 for noon, 1 for midnight)
-    sin_hr = 0  #avg time
+    hour = c(2, 8, 14, 20)
+    # cos_hr = 0, #avg time (set to -1 for noon, 1 for midnight)
+    # sin_hr = 0  #avg time
   ),
   what = "delta",
   group = "szn",
@@ -1074,6 +1075,7 @@ plot_hmm_effect(
   state_names = c("Encamped", "Exploratory", "Transit"),
   rug = TRUE
 ) +
+  facet_grid(szn ~ hour, labeller = label_both) +
   scale_color_brewer(palette = "Dark2") +
   scale_fill_brewer(palette = "Dark2") +
   labs(x = "Dist to water (km)",
@@ -1116,8 +1118,9 @@ plot_hmm_effect(
     szn = c("Dry", "Wet"),
     temperature = 25,
     hfi = 0,
-    cos_hr = 0,
-    sin_hr = 0
+    hour = c(2, 8, 14, 20)
+    # cos_hr = 0,
+    # sin_hr = 0
   ),
   what = "delta",
   group = "szn",
@@ -1125,6 +1128,7 @@ plot_hmm_effect(
   state_names = c("Encamped", "Exploratory", "Transit"),
   rug = TRUE
 ) +
+  facet_grid(szn ~ hour, labeller = label_both) +
   scale_color_brewer(palette = "Dark2") +
   scale_fill_brewer(palette = "Dark2") +
   labs(x = "NDVI",
@@ -1224,8 +1228,9 @@ plot_hmm_effect(
     szn = c("Dry", "Wet"),
     temperature = 25,
     ndvi = 1,
-    cos_hr = 0,
-    sin_hr = 0
+    hour = c(2, 8, 14, 20)
+    # cos_hr = 0,
+    # sin_hr = 0
   ),
   what = "delta",
   group = "szn",
@@ -1233,6 +1238,7 @@ plot_hmm_effect(
   state_names = c("Encamped", "Exploratory", "Transit"),
   rug = TRUE
 ) +
+  facet_grid(szn ~ hour, labeller = label_both) +
   scale_color_brewer(palette = "Dark2") +
   scale_fill_brewer(palette = "Dark2") +
   labs(x = "HFI",

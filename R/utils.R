@@ -68,17 +68,20 @@ plot_hmm_effect <- function(model,
   }
   
   # --- NEW: Build an expanded grid combining covs and x ---
-  covs_df <- as.data.frame(covs)
+  covs_df <- expand.grid(covs, stringsAsFactors = FALSE)
   grid_df <- data.frame(x)
   names(grid_df) <- var
   
   # This creates all combinations of your covariates (including multiple seasons) and x
   newdata <- dplyr::cross_join(covs_df, grid_df)
   
-  # If the target variable is 'hour', automatically generate the synced trig terms
-  if (var == "hr") {
-    newdata$cos_hr <- cos(2 * pi * newdata$hr / 24)
-    newdata$sin_hr <- sin(2 * pi * newdata$hr / 24)
+  # Dynamically find if 'hour' or 'hr' is present in the dataset
+  time_var <- intersect(c("hour", "hr"), names(newdata))[1]
+  
+  # If variable 'hr' is in grid (as main var or covar), automatically generate the synced trig terms
+  if (!is.na(time_var)) {
+    newdata$cos_hr <- cos(2 * pi * newdata[[time_var]] / 24)
+    newdata$sin_hr <- sin(2 * pi * newdata[[time_var]] / 24)
   }
   
   pred <- model$predict(
