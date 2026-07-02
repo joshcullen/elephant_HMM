@@ -159,11 +159,16 @@ dat2 |>
   summarize(mean.step = mean(step, na.rm = T),
             sd.step = sd(step, na.rm = T))
 
+# Check for obs w/ SL = 0
+sum(dat2$step == 0)  #36
 
+# Replace zeroes w/ small non-zero value (i.e., 1 m; current min value)
+dat2$step <- ifelse(dat2$step == 0, 0.001, dat2$step)
 
 
 # Observation distributions
-dists <- list(step = "zigamma2", angle = "wrpcauchy")
+# dists <- list(step = "zigamma2", angle = "wrpcauchy")
+dists <- list(step = "gamma2", angle = "wrpcauchy")
 
 # Formula for covars on tpm
 form_hid <- ~ #momentuHMM:::cosinorCos(hr, period = 24) +
@@ -200,7 +205,7 @@ TMB::openmp(n = 4)
 
 tic()
 fit1$fit(silent = FALSE)
-toc()  #took 5 min
+toc()  #took 5 min; 1.5 min
 
 fit1
 

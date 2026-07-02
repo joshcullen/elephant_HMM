@@ -1,0 +1,571 @@
+
+#############################################
+### Fit HMM to estimate behavioral states ###
+#############################################
+
+library(tidyverse)
+library(hmmTMB)
+library(rnaturalearth)
+library(sf)
+library(tictoc)
+library(MetBrewer)
+library(ggh4x)
+
+# source("R/utils.R")
+
+###################
+#### Load data ####
+###################
+
+dat <- read_csv("data_processed/Covar_tracks.csv")  #should be only males for now
+
+dat2 <- dat |> 
+  mutate(region = factor(region),
+         id = factor(id),
+         hr = hour(date),
+         yday = yday(date))
+
+# Generate color palette for tracks
+set.seed(2026)
+col.pal <- sapply(names(MetPalettes),
+                  function(x) met.brewer(name = x, n = 4, type = "discrete")) |>
+  as.vector() |>
+  sample(size = n_distinct(dat2$id), replace = FALSE)
+
+# Viz tracks (flagged gaps already filtered out)
+ggplot(dat2) +
+  geom_path(aes(x, y, color = factor(id))) +
+  scale_color_manual(values = col.pal, guide = "none") +
+  theme_bw(base_size = 14) +
+  facet_wrap(~ region, scales = "free")
+
+
+
+
+
+
+#####################
+### 2-state model ###
+#####################
+
+### Explore data for initial values ###
+
+# Viz density plots of step length and displacement
+ggplot(dat2) +
+  geom_density(aes(step), fill = "cadetblue") +
+  labs(x = "Step Length (km)") +
+  theme_bw()
+
+ggplot(dat2) +
+  geom_density(aes(angle), fill = "firebrick") +
+  labs(x = "Turning Angle (rad)") +
+  theme_bw()
+
+
+## Do exploratory analysis to determine initial values
+ggplot(dat2, aes(date, step)) +  #step length
+  geom_path(aes(group = id)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free")
+
+ggplot(dat2, aes(date, angle)) +  #turning angle
+  geom_path(aes(group = id)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free")
+
+
+
+### Pre-define states to set "good" initial values ###
+
+dat2 <- dat2 |>
+  mutate(phase = case_when(step > 0.5 ~ 'Transit',
+                           TRUE ~ 'ARS'))
+
+ggplot(dat2, aes(date, step)) +
+  geom_path(aes(group = id, color = phase)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free_x")
+
+ggplot(dat2, aes(date, NSD)) +
+  geom_path(aes(group = id, color = phase)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free")
+#looks like it does a decent job
+
+
+# Check for obs w/ SL = 0
+sum(dat2$step == 0)  #36
+
+# Replace zeroes w/ small non-zero value (i.e., 1 m; current min value)
+dat2$step <- ifelse(dat2$step == 0, 0.001, dat2$step)
+
+
+# Get summary stats
+dat2 |>
+  group_by(phase) |>
+  summarize(mean.step = mean(step, na.rm = T),
+            sd.step = sd(step, na.rm = T))
+#ARS: mean = 0.2; SD = 0.15
+#Transit: mean = 1.15; SD = 0.7
+
+dat2 <- dat2 |> 
+  select(-phase)  #remove extra col
+
+
+
+
+### Prep HMM components ###
+
+# Define distributions of movement metrics
+dists <- list(step = "gamma2", angle = "wrpcauchy")
+
+# Define tpm
+hid_2states <- MarkovChain$new(data = dat2, n_states = 2)
+
+# Initial observation parameters
+par0_2states <- list(step = list(mean = c(0.2, 1.15), sd = c(0.15, 0.7)),  #step length params
+                     angle = list(mu = c(0, 0), rho = c(0.5, 0.9)))  #turning angle params
+
+# Define observation model
+obs_2states <- Observation$new(data = dat2, dists = dists, par = par0_2states)
+
+### Create model object
+fit_2states <- HMM$new(obs = obs_2states, hid = hid_2states)
+fit_2states
+
+
+
+### Fit HMM ###
+
+# Set the number of threads
+TMB::openmp(n = 4)
+
+tic()
+fit_2states$fit(silent = FALSE)
+toc()  #took 40 sec
+
+fit_2states
+
+
+## Explore results
+
+# Plot state-dependent distributions of steps and angles
+fit_2states$plot_dist("step") +
+  coord_cartesian(ylim = c(0, 3)) +
+  labs(x = "Step Length (km)") +
+  theme_bw(base_size = 16)
+
+fit_2states$plot_dist("angle") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "none") +
+  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
+    labels = expression(-pi, -pi/2, 0, pi/2, pi))
+
+
+
+
+
+
+#####################
+### 3-state model ###
+#####################
+
+### Explore data for initial values ###
+
+# Viz density plots of step length and displacement
+ggplot(dat2) +
+  geom_density(aes(step), fill = "cadetblue") +
+  labs(x = "Step Length (km)") +
+  theme_bw()
+
+ggplot(dat2) +
+  geom_density(aes(angle), fill = "firebrick") +
+  labs(x = "Turning Angle (rad)") +
+  theme_bw()
+
+
+## Do exploratory analysis to determine initial values
+ggplot(dat2, aes(date, step)) +  #step length
+  geom_path(aes(group = id)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free")
+
+ggplot(dat2, aes(date, angle)) +  #turning angle
+  geom_path(aes(group = id)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free")
+
+
+
+### Pre-define states to set "good" initial values ###
+
+dat2 <- dat2 |>
+  mutate(phase = case_when(step < 0.5 ~ 'Encamped',
+                           step > 0.5 & step < 1.5 ~ 'Exploratory',
+                           step > 1.5 ~ 'Transit',
+                           TRUE ~ NA))
+
+ggplot(dat2, aes(date, step)) +
+  geom_path(aes(group = id, color = phase)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free_x")
+
+ggplot(dat2, aes(date, NSD)) +
+  geom_path(aes(group = id, color = phase)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free")
+#looks like it does a decent job
+
+
+# Check for obs w/ SL = 0
+# sum(dat2$step == 0)  #36
+
+# Replace zeroes w/ small non-zero value (i.e., 1 m; current min value)
+# dat2$step <- ifelse(dat2$step == 0, 0.001, dat2$step)
+
+
+# Get summary stats
+dat2 |>
+  group_by(phase) |>
+  summarize(mean.step = mean(step, na.rm = T),
+            sd.step = sd(step, na.rm = T))
+#Encamped: mean = 0.2; SD = 0.15
+#Exploratory: mean = 0.85; SD = 0.25
+#Transit: mean = 2.25; SD = 0.75
+
+dat2 <- dat2 |> 
+  select(-phase)  #remove extra col
+
+
+
+
+### Prep HMM components ###
+
+# Define distributions of movement metrics
+dists <- list(step = "gamma2", angle = "wrpcauchy")
+
+# Define tpm
+hid_3states <- MarkovChain$new(data = dat2, n_states = 3)
+
+# Initial observation parameters
+par0_3states <- list(step = list(mean = c(0.2, 1, 2.25), sd = c(0.15, 0.25, 0.75)),  #step length params
+                     angle = list(mu = c(0, 0, 0), rho = c(0.8, 0.8, 0.95)))  #turning angle params
+
+# Define observation model
+obs_3states <- Observation$new(data = dat2, dists = dists, par = par0_3states)
+
+### Create model object
+fit_3states <- HMM$new(obs = obs_3states, hid = hid_3states)
+fit_3states
+
+
+
+### Fit HMM ###
+
+# Set the number of threads
+# TMB::openmp(n = 4)
+
+tic()
+fit_3states$fit(silent = FALSE)
+toc()  #took 1.5 min
+
+fit_3states
+
+
+## Explore results
+
+# Plot state-dependent distributions of steps and angles
+fit_3states$plot_dist("step") +
+  coord_cartesian(ylim = c(0, 3)) +
+  labs(x = "Step Length (km)") +
+  theme_bw(base_size = 16)
+
+fit_3states$plot_dist("angle") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "none") +
+  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
+    labels = expression(-pi, -pi/2, 0, pi/2, pi))
+
+
+
+
+
+
+#####################
+### 4-state model ###
+#####################
+
+### Explore data for initial values ###
+
+# Viz density plots of step length and displacement
+ggplot(dat2) +
+  geom_density(aes(step), fill = "cadetblue") +
+  labs(x = "Step Length (km)") +
+  theme_bw()
+
+ggplot(dat2) +
+  geom_density(aes(angle), fill = "firebrick") +
+  labs(x = "Turning Angle (rad)") +
+  theme_bw()
+
+
+## Do exploratory analysis to determine initial values
+ggplot(dat2, aes(date, step)) +  #step length
+  geom_path(aes(group = id)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free")
+
+ggplot(dat2, aes(date, angle)) +  #turning angle
+  geom_path(aes(group = id)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free")
+
+
+
+### Pre-define states to set "good" initial values ###
+
+dat2 <- dat2 |>
+  mutate(phase = case_when(step < 0.5 ~ 'Encamped',
+                           step >= 0.5 & step < 1.5 ~ 'Exploratory',
+                           step >= 1.5 & step < 3 ~ 'Transit',
+                           step >= 3 ~ 'Dispersal',
+                           TRUE ~ NA))
+
+ggplot(dat2, aes(date, step)) +
+  geom_path(aes(group = id, color = phase)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free_x")
+
+ggplot(dat2, aes(date, NSD)) +
+  geom_path(aes(group = id, color = phase)) +
+  theme_bw() +
+  facet_wrap(~id, scales = "free")
+#looks like it does a decent job
+
+
+# Check for obs w/ SL = 0
+# sum(dat2$step == 0)  #36
+
+# Replace zeroes w/ small non-zero value (i.e., 1 m; current min value)
+# dat2$step <- ifelse(dat2$step == 0, 0.001, dat2$step)
+
+
+# Get summary stats
+dat2 |>
+  group_by(phase) |>
+  summarize(mean.step = mean(step, na.rm = T),
+            sd.step = sd(step, na.rm = T))
+#Encamped: mean = 0.2; SD = 0.15
+#Exploratory: mean = 0.85; SD = 0.25
+#Transit: mean = 2; SD = 0.4
+#Dispersal: mean = 3.75; SD = 0.75
+
+dat2 <- dat2 |> 
+  select(-phase)  #remove extra col
+
+
+
+
+### Prep HMM components ###
+
+# Define distributions of movement metrics
+dists <- list(step = "gamma2", angle = "wrpcauchy")
+
+# Define tpm
+hid_4states <- MarkovChain$new(data = dat2, n_states = 4)
+
+# Initial observation parameters
+par0_4states <- list(step = list(mean = c(0.08, 0.38, 1, 2.8), sd = c(0.05, 0.24, 0.6, 1.5)),  #step length params
+                     angle = list(mu = c(0, 0, 0, 0), rho = c(0.35, 0.65, 0.7, 0.85)))  #turning angle params
+
+# Define observation model
+obs_4states <- Observation$new(data = dat2, dists = dists, par = par0_4states)
+
+### Create model object
+fit_4states <- HMM$new(obs = obs_4states, hid = hid_4states)
+fit_4states
+
+
+
+### Fit HMM ###
+
+# Set the number of threads
+# TMB::openmp(n = 4)
+
+tic()
+fit_4states$fit(silent = FALSE)
+toc()  #couldn't get model to converge
+
+fit_4states
+
+
+## Explore results
+
+# Plot state-dependent distributions of steps and angles
+# fit_4states$plot_dist("step") +
+#   coord_cartesian(ylim = c(0, 3)) +
+#   labs(x = "Step Length (km)") +
+#   theme_bw(base_size = 16)
+# 
+# fit_4states$plot_dist("angle") +
+#   theme_bw(base_size = 16) +
+#   theme(legend.position = "none") +
+#   scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
+#                      labels = expression(-pi, -pi/2, 0, pi/2, pi))
+
+
+
+
+
+
+######################
+### Compare models ###
+######################
+
+### By AIC
+aic_df <- data.frame(k = 2:3,
+                     AIC_cond = c(fit_2states$AIC_conditional(), fit_3states$AIC_conditional()),
+                     AIC_marg = c(fit_2states$AIC_marginal(), fit_3states$AIC_marginal())) |> 
+  mutate(delta_AIC_cond = AIC_cond - min(AIC_cond),
+         delta_AIC_marg = AIC_marg - min(AIC_marg))
+aic_df
+## 3-state model far and away the best
+##delta_AIC_cond = 129658
+
+
+### By inspection of state-dependent distribs
+
+# Step lengths
+fit_2states$plot_dist("step") +
+  coord_cartesian(ylim = c(0, 3)) +
+  labs(x = "Step Length (km)") +
+  theme_bw(base_size = 16)
+
+fit_3states$plot_dist("step") +
+  coord_cartesian(ylim = c(0, 3)) +
+  labs(x = "Step Length (km)") +
+  theme_bw(base_size = 16)
+
+
+# Turning angles
+fit_2states$plot_dist("angle") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "none") +
+  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
+                     labels = expression(-pi, -pi/2, 0, pi/2, pi))
+
+fit_3states$plot_dist("angle") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "none") +
+  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
+                     labels = expression(-pi, -pi/2, 0, pi/2, pi))
+
+# Both sets of plots seem reasonable, but the 3-state model is more readily interpretable
+# Especially at 1-hr time step
+
+
+
+# 1. Update helper function to accept a variable label
+extract_density_lines <- function(plot_obj, model_label, var_label) {
+  built_data <- ggplot_build(plot_obj)$data
+  line_layers <- Filter(function(df) "y" %in% names(df) && !"xmin" %in% names(df), built_data)
+  
+  bind_rows(line_layers) |>
+    select(x, y, group) |>
+    mutate(model = model_label, variable = var_label)
+}
+
+# 2. Generate all 4 baseline plots from hmmTMB
+p_2_step  <- fit_2states$plot_dist("step")
+p_2_angle <- fit_2states$plot_dist("angle")
+p_3_step  <- fit_3states$plot_dist("step")
+p_3_angle <- fit_3states$plot_dist("angle")
+
+# 3. Extract and name states for the 2-State Model
+curves_2state <- bind_rows(
+  extract_density_lines(p_2_step, "2-State Model", "Step Length (km)"),
+  extract_density_lines(p_2_angle, "2-State Model", "Turning Angle (rad)")
+) |>
+  mutate(State = case_when(
+    group == 1 ~ "Encamped",
+    group == 2 ~ "Transit",
+    group == 3 ~ "Total Mixture"
+  ))
+
+# 4. Extract and name states for the 3-State Model
+curves_3state <- bind_rows(
+  extract_density_lines(p_3_step, "3-State Model", "Step Length (km)"),
+  extract_density_lines(p_3_angle, "3-State Model", "Turning Angle (rad)")
+) |>
+  mutate(State = case_when(
+    group == 1 ~ "Encamped",
+    group == 2 ~ "Exploratory",
+    group == 3 ~ "Transit",
+    group == 4 ~ "Total Mixture"
+  ))
+
+# 5. Combine into one master line dataset
+combined_curves <- bind_rows(curves_2state, curves_3state) |> 
+  mutate(State = factor(State, levels = c('Encamped','Exploratory','Transit','Total Mixture')))
+
+
+
+# Convert raw data to match your facet variables exactly
+dat_long <- dat2 |>
+  select(step, angle) |>
+  pivot_longer(cols = everything(), names_to = "variable", values_to = "value") |>
+  mutate(variable = case_when(
+    variable == "step"  ~ "Step Length (km)",
+    variable == "angle" ~ "Turning Angle (rad)"
+  ))
+
+
+ggplot() +
+  # 1. Background Histograms (mapped to 'value' instead of step/angle directly)
+  geom_histogram(data = dat_long, aes(x = value, y = after_stat(density)), 
+                 binwidth = NULL, fill = "gray", color = "white", alpha = 0.9) +
+  
+  # 2. Extracted Model Fit Curves
+  geom_line(data = combined_curves, aes(x = x, y = y, color = State, linetype = State), 
+            linewidth = 1.1) +
+  
+  # 3. The Grid Magic (Rows = Models, Columns = Data Streams)
+  ggh4x::facet_grid2(model ~ variable, scales = "free", independent = "all", switch = "x") + 
+  
+  ggh4x::facetted_pos_scales(
+    x = list(
+      # Column 1 (Step Length): Leave it completely automatic
+      variable == "Step Length (km)" ~ scale_x_continuous(),
+      
+      # Column 2 (Turning Angle): Apply your custom math/pi expressions
+      variable == "Turning Angle (rad)" ~ scale_x_continuous(
+        breaks = seq(-pi, pi, by = pi/2),
+        labels = c("-\u03c0", "-\u03c0/2", "0", "\u03c0/2", "\u03c0")
+      )
+    )
+  ) +
+  
+  # 4. Custom Aesthetics & Styling
+  scale_color_manual(values = c(
+    "Encamped" = "#1b9e77", 
+    "Exploratory" = "#d95f02", 
+    "Transit" = "#7570b3", 
+    "Total Mixture" = "black"
+  )) +
+  scale_linetype_manual(values = c(
+    "Encamped" = "solid", 
+    "Exploratory" = "solid", 
+    "Transit" = "solid", 
+    "Total Mixture" = "dashed"
+  )) +
+  labs(x = NULL, y = "Density") +
+  theme_bw(base_size = 14) +
+  theme(
+    legend.position = "right",
+    strip.background = element_blank(),
+    strip.text = element_text(face = "bold"),
+    strip.placement = "outside",
+    panel.grid = element_blank()
+  )
+
+ggsave("figs/Fig S1.png", width = 10, height = 8, units = "in", dpi = 400)

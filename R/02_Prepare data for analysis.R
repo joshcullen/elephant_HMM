@@ -328,8 +328,8 @@ ggplot() +
 
 # KAZA TFCA
 ggplot() +
-  geom_path(data = ssm_res2 |> 
-              filter(region == 'KAZA TFCA'), aes(lon, lat, color = id, group = interaction(id, burst_id))) +
+  geom_path(data = ssm_res |> 
+              filter(region == 'KAZA TFCA'), aes(lon, lat, color = id)) +
   scale_color_manual(values = col.pal, guide = "none") +
   labs(x = "", y = "") +
   theme_bw() +
