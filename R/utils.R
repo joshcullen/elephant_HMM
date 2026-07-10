@@ -232,7 +232,8 @@ plot_obs_marginals <- function(hmm_model,
                                group = NULL,
                                state_names = NULL,
                                n_grid = 100,
-                               n_post = 500) {
+                               n_post = 500,
+                               rug = TRUE) {
   
   # 1. Build the Prediction Grid dynamically based on 'var'
   # Check if the target variable is categorical
@@ -313,12 +314,18 @@ plot_obs_marginals <- function(hmm_model,
     p_out <- p_out +
       geom_ribbon(aes(ymin = lower, ymax = upper, fill = state), alpha = 0.2, color = NA) +
       geom_line(linewidth = 1)
+    
+    if (rug) {
+      p_out <- p_out +
+        geom_rug(data = data, aes(x = .data[[var]]), 
+                 inherit.aes = FALSE, sides = "b", alpha = 0.4, color = "gray30")
+    }
   }
   
   p_out <- p_out +
     labs(
-      title = "Marginal Effects on Observation Parameters",
-      subtitle = paste("Effect of", var, "on", target_par),
+      # title = "Marginal Effects on Observation Parameters",
+      # subtitle = paste("Effect of", var, "on", target_par),
       x = var,
       y = paste("Estimated", target_par)
     ) +

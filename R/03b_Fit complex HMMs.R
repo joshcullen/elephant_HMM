@@ -14,6 +14,7 @@ library(MetBrewer)
 library(ggh4x)
 library(terra)
 library(tidyterra)
+library(patchwork)
 
 source("R/utils.R")
 
@@ -29,7 +30,12 @@ dat2 <- dat |>
   mutate(region = factor(region),
          id = factor(id),
          hr = hour(datetime),
-         yday = yday(date))
+         yday = yday(date),
+         szn = case_when(month(date) %in% c(11:12,1:4) ~ "Wet",
+                         month(date) %in% c(5:10) ~ "Dry"),
+         szn = factor(szn, levels = c("Dry","Wet")),
+         cos_hr = cos(2*pi*hr / 24),
+         sin_hr = sin(2*pi*hr / 24))
 
 
 # Load ESWr layers
@@ -129,8 +135,8 @@ ggplot(dat2, aes(date, angle)) +  #turning angle
 # Pre-define states to set "good" initial values
 dat2 <- dat2 |>
   mutate(phase = case_when(step < 0.5 ~ 'Encamped',
-                           step > 0.5 & step < 1.5 ~ 'ARS',
-                           step > 1.5 ~ 'Transit',
+                           step >= 0.5 & step < 1.5 ~ 'Exploratory',
+                           step >= 1.5 ~ 'Transit',
                            TRUE ~ NA))
 
 ggplot(dat2, aes(date, step)) +
@@ -141,7 +147,7 @@ ggplot(dat2, aes(date, step)) +
 ggplot(dat2, aes(date, NSD)) +
   geom_path(aes(group = id, color = phase)) +
   theme_bw() +
-  facet_wrap(~id, scales = "free_x")
+  facet_wrap(~id, scales = "free", )
 #looks like it does a decent job
 
 
@@ -166,34 +172,28 @@ sum(dat2$step == 0)  #36
 dat2$step <- ifelse(dat2$step == 0, 0.001, dat2$step)
 
 
-# Observation distributions
-# dists <- list(step = "zigamma2", angle = "wrpcauchy")
+
+###################################
+### Model 1: Simple 3-state HMM ###
+###################################
+
+### Prep HMM components ###
+
+# Define distributions of movement metrics
 dists <- list(step = "gamma2", angle = "wrpcauchy")
 
-# Formula for covars on tpm
-form_hid <- ~ #momentuHMM:::cosinorCos(hr, period = 24) +
-  # momentuHMM:::cosinorSin(hr, period = 24) +
-  temperature + dist2water + ndvi + hfi
-
 # Define tpm
-hid1 <- MarkovChain$new(data = dat2, n_states = 3, formula = form_hid)
-
+hid <- MarkovChain$new(data = dat2, n_states = 3)
 
 # Initial observation parameters
-par0 <- list(step = list(mean = c(0.2, 1, 2.25), sd = c(0.15, 0.25, 0.75), z = c(0.001, 0, 0)),  #step length params
-             angle = list(mu = c(0, 0, 0), rho = c(0.8, 0.8, 0.95)))  #turning angle params
-
-# Formula for covars on data stream params
-form_obs <- list(step = list(mean = ~ region),
-                 angle = list(rho = ~ region))
+par0 <- list(step = list(mean = c(0.2, 1, 2.25), sd = c(0.15, 0.25, 0.75)),  #step length params
+             angle = list(mu = c(0, 0, 0), rho = c(0.5, 0.8, 0.95)))  #turning angle params
 
 # Define observation model
-obs1 <- Observation$new(data = dat2, dists = dists, par = par0, formulas = form_obs)
-fixpar <- list(obs = c("step.z.state2.(Intercept)" = NA,
-                       "step.z.state3.(Intercept)" = NA))  #need this since State 2 can't (computationally) have prob of exactly 0 for zero-mass
+obs <- Observation$new(data = dat2, dists = dists, par = par0)
 
 ### Create model object
-fit1 <- HMM$new(obs = obs1, hid = hid1, fixpar = fixpar)
+fit1 <- HMM$new(obs = obs, hid = hid)
 fit1
 
 
@@ -201,417 +201,46 @@ fit1
 ### Fit HMM ###
 
 # Set the number of threads
-TMB::openmp(n = 4)
+# TMB::openmp(n = 4)
 
 tic()
 fit1$fit(silent = FALSE)
-toc()  #took 5 min; 1.5 min
+toc()  #took 1.5 min
 
 fit1
 
-# Check estimated stationary state distrib
-fit1$hid()$delta()
-# State 1 = 0.48; State 2 = 0.44; State 3 = 0.08
-
-
-# Check regression coeffs on pars
-fit1$coeff_fe()
-
-
-# Viz effect of covars
-data_plot <- dat2
-data_plot$state <- factor(paste0("State ", fit1$viterbi()))
-
-fit1$plot("obspar", "region", i = "step.mean", covs = data.frame(temperature = 25,
-                                                                 dist2water = 0))
-fit1$plot("obspar", "region", i = "angle.rho", covs = data.frame(temperature = 25,
-                                                                 dist2water = 0))
-
-
-# Plot transition probabilities as functions of 'Dist2Water'
-plot_hmm_effect(
-  fit1,
-  var = "dist2water",
-  covs = list(
-    region = "KAZA TFCA",
-    temperature = 25,
-    ndvi = 1,
-    hfi = 0
-  ),
-  what = "delta",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "Dist to water (km)",
-       y = "Stationary state probability",
-      title = "Region = KAZA; temp = 25°C; ndvi = 1; hfi = 0") +
-  theme_bw(base_size = 14)
-
-
-plot_hmm_effect(
-  fit1,
-  var = "dist2water",
-  covs = list(
-    region = "KAZA TFCA",
-    temperature = 25,
-    ndvi = 1,
-    hfi = 0
-  ),
-  what = "tpm",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit")
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "Dist to water (km)",
-       y = "Transition probability") +
-  theme_bw(base_size = 14)
-
-
-# Plot transition probabilities as functions of 'temperature'
-plot_hmm_effect(
-  fit1,
-  var = "temperature",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    ndvi = 1,
-    hfi = 0
-  ),
-  what = "delta",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "Temperature (°C)",
-       y = "Stationary state probability",
-      title = "Region = KAZA; dist2water = 5 km; ndvi = 1; hfi = 0") +
-  theme_bw(base_size = 14)
-
-
-plot_hmm_effect(
-  fit1,
-  var = "temperature",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    ndvi = 1,
-    hfi = 0
-  ),
-  what = "tpm",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit")
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "Temperature (°C)",
-       y = "Transition probability") +
-  theme_bw(base_size = 14)
-
-
-# Plot transition probabilities as functions of 'NDVI'
-plot_hmm_effect(
-  fit1,
-  var = "ndvi",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    temperature = 25,
-    hfi = 0
-  ),
-  what = "delta",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "NDVI",
-       y = "Stationary state probability",
-      title = "dist2water = 5 km; temp = 25°C; hfi = 0") +
-  theme_bw(base_size = 14)
-
-
-plot_hmm_effect(
-  fit1,
-  var = "ndvi",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    temperature = 25,
-    hfi = 0
-  ),
-  what = "tpm",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit")
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "NDVI",
-       y = "Transition probability") +
-  theme_bw(base_size = 14)
-
-
-# Plot transition probabilities as functions of 'HFI'
-plot_hmm_effect(
-  fit1,
-  var = "hfi",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    temperature = 25,
-    ndvi = 1
-  ),
-  what = "delta",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "HFI",
-       y = "Stationary state probability",
-      title = "dist2water = 5 km; temp = 25°C; ndvi = 1") +
-  theme_bw(base_size = 14)
-
-
-plot_hmm_effect(
-  fit1,
-  var = "hfi",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    temperature = 25,
-    ndvi = 1
-  ),
-  what = "tpm",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit")
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "HFI",
-       y = "Transition probability") +
-  theme_bw(base_size = 14)
 
 
 
-# Plot state-dependent distributions of steps and angles
-fit1$plot_dist("step") +
-  # scale_color_brewer(palette = "Dark2",
-  #                    labels = c("State 1" = "Encamped",
-  #                               "State 2" = "Exploratory",
-  #                               "State 3" = "Transit",
-  #                               "Total" = "Total")) +
-  coord_cartesian(ylim = c(0, 3)) +
-  labs(x = "Step Length (km)") +
-  theme_bw(base_size = 16) +
-  theme(legend.position = c(0.85, 0.8),
-        legend.title = element_blank())
 
-fit1$plot_dist("angle") +
-  theme_bw(base_size = 16) +
-  theme(legend.position = "none") +
-  labs(x = "Angle (rad)") +
-  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
-    labels = expression(-pi, -pi/2, 0, pi/2, pi))
+###################################################
+### Model 2: 3-state HMM w/ basic set of covars ###
+###################################################
 
+### Prep HMM components ###
 
-### Assign behavioral state estimates ###
-
-# Estimate posterior probs of state estimates
-state_probs <- fit1$state_probs()
-# state_est <- fit_2state$viterbi()
-
-# Add estimates to data
-tmp <- dat2 |> 
-  cbind(as.data.frame(state_probs)) |> 
-  mutate(states = fit1$viterbi(),
-         state_est = case_when(state1 > 0.5 ~ 'Encamped',
-                               state2 > 0.5 ~ 'Exploratory',
-                               state3 > 0.5 ~ 'Transit',
-                               TRUE ~ NA)
-                              ) |> 
-  mutate(across(state_est, \(x) factor(x, levels = c('Encamped','Exploratory','Transit'))))
-
-
-# Plot all tracks and states
-ggplot(tmp) +
-  geom_path(aes(x, y, group = id), color = "grey60") +
-  geom_point(aes(x, y, color = factor(state_est)), size = 0.25, alpha = 0.6) +
-  scale_color_brewer("State", palette = "Set1") +
-  theme_bw(base_size = 14) +
-  facet_wrap(~ region, scales = "free")
-
-# Plot only Encamped locs
-tmp_encamped_gl <- tmp |> 
-         filter(state_est == "Encamped",
-                region == 'GL TFCA')
-tmp_encamped_kz <- tmp |> 
-         filter(state_est == "Encamped",
-                region == 'KAZA TFCA')
-
-## GL
-ggplot(tmp_encamped_gl) +
-  geom_sf(data = af_bds_gl) +
-  geom_point(aes(lon, lat, color = factor(id)), size = 0.25, alpha = 0.6) +
-  # scale_color_manual("ID", values = col.pal) +
-  # geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic") +
-  geom_sf(data = gl_tfca, fill = "transparent", linewidth = 0.5) +
-  # geom_sf_text(data = gl_tfca, aes(label = name_gis)) +
-  # geom_sf(data = gl_pa, fill = "transparent", linewidth = 0.5) +
-  geom_sf(data = gl_fence, fill = "transparent", linetype = "dashed") +
-  theme_bw(base_size = 14) +
-  facet_wrap(~ region) +
-  coord_sf(xlim = range(tmp_encamped_gl$lon),
-           ylim = range(tmp_encamped_gl$lat),
-           expand = TRUE)
-
-## KAZA
-ggplot(tmp_encamped_kz) +
-  geom_sf(data = af_bds_kz) +
-  geom_point(aes(lon, lat, color = factor(id)), size = 0.25, alpha = 0.6) +
-  # scale_color_manual("ID", values = col.pal) +
-  # geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic") +
-  geom_sf(data = kz_tfca, fill = "transparent", linewidth = 0.5) +
-  # geom_sf_text(data = gl_tfca, aes(label = name_gis)) +
-  # geom_sf(data = gl_pa, fill = "transparent", linewidth = 0.5) +
-  geom_sf(data = kz_sanc, fill = "transparent", linetype = "dashed") +
-  theme_bw(base_size = 14) +
-  facet_wrap(~ region) +
-  coord_sf(xlim = range(tmp_encamped_kz$lon),
-           ylim = range(tmp_encamped_kz$lat),
-           expand = TRUE)
-
-
-
-# Plot only Transit locs
-tmp_transit_gl <- tmp |> 
-         filter(state_est == "Transit",
-                region == 'GL TFCA')
-tmp_transit_kz <- tmp |> 
-         filter(state_est == "Transit",
-                region == 'KAZA TFCA')
-
-## GL
-ggplot(tmp_transit_gl) +
-  geom_sf(data = af_bds_gl) +
-  geom_point(aes(lon, lat, color = factor(id)), size = 0.25, alpha = 0.6) +
-  # scale_color_manual("ID", values = col.pal) +
-  # geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic") +
-  geom_sf(data = gl_tfca, fill = "transparent", linewidth = 0.5) +
-  # geom_sf_text(data = gl_tfca, aes(label = name_gis)) +
-  # geom_sf(data = gl_pa, fill = "transparent", linewidth = 0.5) +
-  geom_sf(data = gl_fence, fill = "transparent", linetype = "dashed") +
-  theme_bw(base_size = 14) +
-  facet_wrap(~ region) +
-  coord_sf(xlim = range(tmp_transit_gl$lon),
-           ylim = range(tmp_transit_gl$lat),
-           expand = TRUE)
-
-## KAZA
-ggplot(tmp_transit_kz) +
-  geom_sf(data = af_bds_kz) +
-  geom_point(aes(lon, lat, color = factor(id)), size = 0.25, alpha = 0.6) +
-  # scale_color_manual("ID", values = col.pal) +
-  # geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic") +
-  geom_sf(data = kz_tfca, fill = "transparent", linewidth = 0.5) +
-  # geom_sf_text(data = gl_tfca, aes(label = name_gis)) +
-  # geom_sf(data = gl_pa, fill = "transparent", linewidth = 0.5) +
-  geom_sf(data = kz_sanc, fill = "transparent", linetype = "dashed") +
-  theme_bw(base_size = 14) +
-  facet_wrap(~ region) +
-  coord_sf(xlim = range(tmp_transit_kz$lon),
-           ylim = range(tmp_transit_kz$lat),
-           expand = TRUE)
-
-
-
-# Plot ID 5605
-tmp_5606 <- tmp |> 
-         filter(id == 5605)
-
-ggplot(tmp_5606) +
-  # geom_spatraster(data = gl_eswr) +
-  # scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
-  geom_path(aes(lon, lat, color = factor(states), group = id), size = 0.25, alpha = 0.6) +
-  geom_point(aes(lon, lat, color = factor(states)), size = 0.25, alpha = 0.6) +
-  scale_color_brewer("State", palette = "Set1") +
-  theme_bw(base_size = 14) +
-  coord_sf(xlim = range(tmp_5606$lon),
-           ylim = range(tmp_5606$lat))
-
-ggplot(tmp_5606) +
-  geom_spatraster(data = gl_eswr) +
-  scale_fill_viridis_c("ESWr", option = "inferno", direction = 1) +
-  geom_path(aes(lon, lat, color = factor(states), group = id), size = 0.25, alpha = 0.6) +
-  geom_point(aes(lon, lat, color = factor(states)), size = 0.25, alpha = 0.6) +
-  scale_color_brewer("State", palette = "Set1") +
-  theme_bw(base_size = 14) +
-  coord_sf(xlim = range(tmp_5606$lon),
-           ylim = range(tmp_5606$lat))
-
-ggplot(tmp_5606) +
-  geom_spatraster(data = gl_eswr) +
-  scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
-  geom_path(aes(lon, lat, group = id), size = 0.25, alpha = 0.6) +
-  theme_bw(base_size = 14) +
-  coord_sf(xlim = range(tmp_5606$lon),
-           ylim = range(tmp_5606$lat))
-
-
-# Export shapefiles of Encamped and Transit locs
-tmp_encamped <- tmp |> 
-  filter(state_est == "Encamped") |> 
-  st_as_sf(coords = c("lon","lat"), crs = 4326, remove = FALSE)
-
-tmp_transit <- tmp |> 
-  filter(state_est == "Transit") |> 
-  st_as_sf(coords = c("lon","lat"), crs = 4326, remove = FALSE)
-
-
-st_write(tmp_encamped, "data_processed/encamped_tracks.fgb")
-st_write(tmp_transit, "data_processed/transit_tracks.fgb")
-
-
-
-### Fit new model w/ inter btw dist2water, ndvi, hfi and szn ###
-
-dat2 <- dat2 |> 
-  mutate(szn = case_when(month(date) %in% c(11:12,1:4) ~ "Wet",
-                         month(date) %in% c(5:10) ~ "Dry"),
-         szn = factor(szn, levels = c("Dry","Wet")))
+# Define distributions of movement metrics
+# dists <- list(step = "gamma2", angle = "wrpcauchy")
 
 # Formula for covars on tpm
-form_hid <- ~ #momentuHMM:::cosinorCos(hr, period = 24) +
-  # momentuHMM:::cosinorSin(hr, period = 24) +
-  temperature + dist2water + ndvi + hfi + szn +
-    dist2water:szn + ndvi:szn + hfi:szn
+form_hid <- ~ temperature + dist2water + ndvi + hfi
 
 # Define tpm
-hid2 <- MarkovChain$new(data = dat2, n_states = 3, formula = form_hid)
-
+hid_covars <- MarkovChain$new(data = dat2, n_states = 3, formula = form_hid)
 
 # Initial observation parameters
-par0 <- list(step = list(mean = c(0.2, 1, 2.25), sd = c(0.15, 0.25, 0.75), z = c(0.001, 0, 0)),  #step length params
-             angle = list(mu = c(0, 0, 0), rho = c(0.8, 0.8, 0.95)))  #turning angle params
+# par0 <- list(step = list(mean = c(0.2, 1, 2.25), sd = c(0.15, 0.25, 0.75)),  #step length params
+#              angle = list(mu = c(0, 0, 0), rho = c(0.5, 0.8, 0.8)))  #turning angle params
 
 # Formula for covars on data stream params
 form_obs <- list(step = list(mean = ~ region),
                  angle = list(rho = ~ region))
 
 # Define observation model
-obs1 <- Observation$new(data = dat2, dists = dists, par = par0, formulas = form_obs)
-fixpar <- list(obs = c("step.z.state2.(Intercept)" = NA,
-                       "step.z.state3.(Intercept)" = NA))  #need this since State 2 can't (computationally) have prob of exactly 0 for zero-mass
+obs_covars <- Observation$new(data = dat2, dists = dists, par = par0, formulas = form_obs)
 
 ### Create model object
-fit2 <- HMM$new(obs = obs1, hid = hid2, fixpar = fixpar)
+fit2 <- HMM$new(obs = obs_covars, hid = hid_covars)
 fit2
 
 
@@ -619,413 +248,52 @@ fit2
 ### Fit HMM ###
 
 # Set the number of threads
-TMB::openmp(n = 4)
+TMB::openmp(n = 1)
 
 tic()
 fit2$fit(silent = FALSE)
-toc()  #took 6.75 min
+toc()  #took 4 min
 
 fit2
 
-# Check estimated stationary state distrib
-fit2$hid()$delta()
-# State 1 = 0.47; State 2 = 0.45; State 3 = 0.08
-
-
-# Check regression coeffs on pars
-fit2$coeff_fe()
-
-
-# Viz effect of covars
-data_plot <- dat2
-data_plot$state <- factor(paste0("State ", fit2$viterbi()))
-
-fit1$plot("obspar", "region", i = "step.mean", covs = data.frame(temperature = 25,
-                                                                 dist2water = 0))
-fit1$plot("obspar", "region", i = "angle.rho", covs = data.frame(temperature = 25,
-                                                                 dist2water = 0))
-
-
-# Plot transition probabilities as functions of 'Dist2Water'
-plot_hmm_effect(
-  fit2,
-  var = "dist2water",
-  covs = list(
-    region = "KAZA TFCA",
-    temperature = 25,
-    szn = c("Dry", "Wet"),
-    ndvi = 1,
-    hfi = 0
-  ),
-  what = "delta",
-  group = "szn",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "Dist to water (km)",
-       y = "Stationary state probability",
-      title = "Region = KAZA; temp = 25°C, ndvi = 1; hfi = 0") +
-  theme_bw(base_size = 14)
-
-
-plot_hmm_effect(
-  fit2,
-  var = "dist2water",
-  covs = list(
-    region = "KAZA TFCA",
-    temperature = 25,
-    szn = c("Dry", "Wet"),
-    ndvi = 1,
-    hfi = 0
-  ),
-  what = "tpm",
-  group = "szn",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit")
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "Dist to water (km)",
-       y = "Transition probability") +
-  theme_bw(base_size = 16)
-
-
-# Plot transition probabilities as functions of 'temperature'
-plot_hmm_effect(
-  fit2,
-  var = "temperature",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    szn = "Dry",
-    ndvi = 1,
-    hfi = 0
-  ),
-  what = "delta",
-  # group = "szn",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "Temperature (°C)",
-       y = "Stationary state probability",
-      title = "Region = KAZA; dist2water = 5 km; ndvi = 1; hfi = 0") +
-  theme_bw(base_size = 14)
-
-
-plot_hmm_effect(
-  fit2,
-  var = "temperature",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    szn = "Dry",
-    ndvi = 1,
-    hfi = 0
-  ),
-  what = "tpm",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit")
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "Temperature (°C)",
-       y = "Transition probability") +
-  theme_bw(base_size = 16)
-
-
-# Plot transition probabilities as functions of 'NDVI'
-plot_hmm_effect(
-  fit2,
-  var = "ndvi",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    temperature = 25,
-    szn = c("Dry", "Wet"),
-    hfi = 0
-  ),
-  what = "delta",
-  group = "szn",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "NDVI",
-       y = "Stationary state probability",
-      title = "temp = 25°C, dist2water = 5 km; hfi = 0") +
-  theme_bw(base_size = 14)
-
-
-plot_hmm_effect(
-  fit2,
-  var = "ndvi",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    temperature = 25,
-    szn = c("Dry", "Wet"),
-    hfi = 0
-  ),
-  what = "tpm",
-  group = "szn",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit")
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "NDVI",
-       y = "Transition probability") +
-  theme_bw(base_size = 16)
-
-
-# Plot transition probabilities as functions of 'HFI'
-plot_hmm_effect(
-  fit2,
-  var = "hfi",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    temperature = 25,
-    szn = c("Dry", "Wet"),
-    ndvi = 1
-  ),
-  what = "delta",
-  group = "szn",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "HFI",
-       y = "Stationary state probability",
-      title = "temp = 25°C, dist2water = 5 km; ndvi = 1") +
-  theme_bw(base_size = 14)
-
-
-plot_hmm_effect(
-  fit2,
-  var = "hfi",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    temperature = 25,
-    szn = c("Dry", "Wet"),
-    ndvi = 1
-  ),
-  what = "tpm",
-  group = "szn",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit")
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "HFI",
-       y = "Transition probability") +
-  theme_bw(base_size = 16)
-
-
-# Plot state-dependent distributions of steps and angles
-fit2$plot_dist("step") +
-  coord_cartesian(ylim = c(0, 3)) +
-  labs(x = "Step Length (km)") +
-  theme_bw(base_size = 16) +
-  theme(legend.position = c(0.85, 0.8))
-
-fit2$plot_dist("angle") +
-  theme_bw(base_size = 16) +
-  theme(legend.position = "none") +
-  labs(x = "Angle (rad)") +
-  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
-    labels = expression(-pi, -pi/2, 0, pi/2, pi))
-
-
-### Assign behavioral state estimates ###
-
-# Estimate posterior probs of state estimates
-state_probs <- fit2$state_probs()
-# state_est <- fit_2state$viterbi()
-
-# Add estimates to data
-tmp2 <- dat2 |> 
-  cbind(as.data.frame(state_probs)) |> 
-  mutate(states = fit2$viterbi(),
-         state_est = case_when(state1 > 0.5 ~ 'Encamped',
-                               state2 > 0.5 ~ 'Exploratory',
-                               state3 > 0.5 ~ 'Transit',
-                               TRUE ~ NA)
-                              ) |> 
-  mutate(across(state_est, \(x) factor(x, levels = c('Encamped','Exploratory','Transit'))))
-
-
-# Plot all tracks and states
-ggplot(tmp2) +
-  geom_path(aes(x, y, group = id), color = "grey60") +
-  geom_point(aes(x, y, color = factor(state_est)), size = 0.25, alpha = 0.6) +
-  scale_color_brewer("State", palette = "Set1") +
-  theme_bw(base_size = 14) +
-  facet_wrap(~ region, scales = "free")
-
-# Plot only Encamped locs
-tmp_encamped_gl2 <- tmp2 |> 
-         filter(state_est == "Encamped",
-                region == 'GL TFCA')
-tmp_encamped_kz2 <- tmp2 |> 
-         filter(state_est == "Encamped",
-                region == 'KAZA TFCA')
-
-## GL
-ggplot(tmp_encamped_gl2) +
-  geom_sf(data = af_bds_gl) +
-  geom_point(aes(lon, lat, color = factor(id)), size = 0.25, alpha = 0.6) +
-  # scale_color_manual("ID", values = col.pal) +
-  # geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic") +
-  geom_sf(data = gl_tfca, fill = "transparent", linewidth = 0.5) +
-  # geom_sf_text(data = gl_tfca, aes(label = name_gis)) +
-  # geom_sf(data = gl_pa, fill = "transparent", linewidth = 0.5) +
-  geom_sf(data = gl_fence, fill = "transparent", linetype = "dashed") +
-  theme_bw(base_size = 14) +
-  facet_wrap(~ region) +
-  coord_sf(xlim = range(tmp_encamped_gl2$lon),
-           ylim = range(tmp_encamped_gl2$lat),
-           expand = TRUE)
-
-## KAZA
-ggplot(tmp_encamped_kz2) +
-  geom_sf(data = af_bds_kz) +
-  geom_point(aes(lon, lat, color = factor(id)), size = 0.25, alpha = 0.6) +
-  # scale_color_manual("ID", values = col.pal) +
-  # geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic") +
-  geom_sf(data = kz_tfca, fill = "transparent", linewidth = 0.5) +
-  # geom_sf_text(data = gl_tfca, aes(label = name_gis)) +
-  # geom_sf(data = gl_pa, fill = "transparent", linewidth = 0.5) +
-  geom_sf(data = kz_sanc, fill = "transparent", linetype = "dashed") +
-  theme_bw(base_size = 14) +
-  facet_wrap(~ region) +
-  coord_sf(xlim = range(tmp_encamped_kz2$lon),
-           ylim = range(tmp_encamped_kz2$lat),
-           expand = TRUE)
 
 
 
-# Plot only Transit locs
-tmp_transit_gl2 <- tmp2 |> 
-         filter(state_est == "Transit",
-                region == 'GL TFCA')
-tmp_transit_kz2 <- tmp2 |> 
-         filter(state_est == "Transit",
-                region == 'KAZA TFCA')
+################################################################
+### Model 3: 3-state HMM w/ covars and effect of time-of-day ###
+################################################################
 
-## GL
-ggplot(tmp_transit_gl2) +
-  geom_sf(data = af_bds_gl) +
-  geom_point(aes(lon, lat, color = factor(id)), size = 0.25, alpha = 0.6) +
-  # scale_color_manual("ID", values = col.pal) +
-  # geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic") +
-  geom_sf(data = gl_tfca, fill = "transparent", linewidth = 0.5) +
-  # geom_sf_text(data = gl_tfca, aes(label = name_gis)) +
-  # geom_sf(data = gl_pa, fill = "transparent", linewidth = 0.5) +
-  geom_sf(data = gl_fence, fill = "transparent", linetype = "dashed") +
-  theme_bw(base_size = 14) +
-  facet_wrap(~ region) +
-  coord_sf(xlim = range(tmp_transit_gl2$lon),
-           ylim = range(tmp_transit_gl2$lat),
-           expand = TRUE)
+# dat3 <- dat2 |> 
+#   mutate(across(.cols = c(temperature, dist2water, hfi),
+#                 .fns = ~{scale(.x) |>
+#                     c()},
+#                 .names = "{.col}_s"))
 
-## KAZA
-ggplot(tmp_transit_kz2) +
-  geom_sf(data = af_bds_kz) +
-  geom_point(aes(lon, lat, color = factor(id)), size = 0.25, alpha = 0.6) +
-  # scale_color_manual("ID", values = col.pal) +
-  # geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic") +
-  geom_sf(data = kz_tfca, fill = "transparent", linewidth = 0.5) +
-  # geom_sf_text(data = gl_tfca, aes(label = name_gis)) +
-  # geom_sf(data = gl_pa, fill = "transparent", linewidth = 0.5) +
-  geom_sf(data = kz_sanc, fill = "transparent", linetype = "dashed") +
-  theme_bw(base_size = 14) +
-  facet_wrap(~ region) +
-  coord_sf(xlim = range(tmp_transit_kz2$lon),
-           ylim = range(tmp_transit_kz2$lat),
-           expand = TRUE)
+### Prep HMM components ###
 
-
-
-
-
-# Plot ID 5605
-tmp2_5606 <- tmp2 |> 
-         filter(id == 5605)
-
-ggplot(tmp2_5606) +
-  # geom_spatraster(data = gl_eswr) +
-  # scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
-  geom_path(aes(lon, lat, color = factor(states), group = id), size = 0.25, alpha = 0.6) +
-  geom_point(aes(lon, lat, color = factor(states)), size = 0.25, alpha = 0.6) +
-  scale_color_brewer("State", palette = "Set1") +
-  theme_bw(base_size = 14) +
-  coord_sf(xlim = range(tmp_5606$lon),
-           ylim = range(tmp_5606$lat))
-
-ggplot(tmp2_5606) +
-  geom_spatraster(data = gl_eswr) +
-  scale_fill_viridis_c("ESWr", option = "inferno", direction = 1) +
-  geom_path(aes(lon, lat, color = factor(states), group = id), size = 0.25, alpha = 0.6) +
-  geom_point(aes(lon, lat, color = factor(states)), size = 0.25, alpha = 0.6) +
-  scale_color_brewer("State", palette = "Set1") +
-  theme_bw(base_size = 14) +
-  coord_sf(xlim = range(tmp_5606$lon),
-           ylim = range(tmp_5606$lat))
-
-ggplot(tmp2_5606) +
-  geom_spatraster(data = gl_eswr) +
-  scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
-  geom_path(aes(lon, lat, group = id), size = 0.25, alpha = 0.6) +
-  theme_bw(base_size = 14) +
-  coord_sf(xlim = range(tmp_5606$lon),
-           ylim = range(tmp_5606$lat))
-
-
-
-
-
-### Fit model w/ cyclic effect of 'hour' ###
-
-dat2 <- dat2 |> 
-  mutate(cos_hr = cos(2*pi*hr / 24),
-         sin_hr = sin(2*pi*hr / 24))
+# Define distributions of movement metrics
+dists <- list(step = "gamma2", angle = "wrpcauchy")
 
 # Formula for covars on tpm
-form_hid <- ~ dist2water + ndvi + hfi + szn +
-  ndvi:szn + hfi:szn +
-  cos_hr + sin_hr
+form_hid2 <- ~ temperature + dist2water + ndvi + hfi + szn +
+  dist2water:szn + ndvi:szn + hfi:szn
 
 # Define tpm
-hid3 <- MarkovChain$new(data = dat2, n_states = 3, formula = form_hid)
-
+hid_covars2 <- MarkovChain$new(data = dat2, n_states = 3, formula = form_hid2)
 
 # Initial observation parameters
-par0 <- list(step = list(mean = c(0.2, 1, 2.25), sd = c(0.15, 0.25, 0.75), z = c(0.001, 0, 0)),  #step length params
-             angle = list(mu = c(0, 0, 0), rho = c(0.8, 0.8, 0.95)))  #turning angle params
+par0 <- list(step = list(mean = c(0.2, 1, 2.25), sd = c(0.15, 0.25, 0.75)),  #step length params
+             angle = list(mu = c(0, 0, 0), rho = c(0.5, 0.8, 0.8)))  #turning angle params
 
 # Formula for covars on data stream params
-form_obs <- list(step = list(mean = ~ region + temperature),
-                 angle = list(rho = ~ region + temperature))
+form_obs <- list(step = list(mean = ~ region),
+                 angle = list(rho = ~ region))
 
 # Define observation model
-obs3 <- Observation$new(data = dat2, dists = dists, par = par0, formulas = form_obs)
-fixpar <- list(obs = c("step.z.state2.(Intercept)" = NA,
-                       "step.z.state3.(Intercept)" = NA))  #need this since State 2 can't (computationally) have prob of exactly 0 for zero-mass
+obs_covars <- Observation$new(data = dat2, dists = dists, par = par0, formulas = form_obs)
 
 ### Create model object
-fit3 <- HMM$new(obs = obs3, hid = hid3, fixpar = fixpar)
+fit3 <- HMM$new(obs = obs_covars, hid = hid_covars2)
 fit3
 
 
@@ -1033,43 +301,152 @@ fit3
 ### Fit HMM ###
 
 # Set the number of threads
-TMB::openmp(n = 4)
+TMB::openmp(n = 1)
 
 tic()
 fit3$fit(silent = FALSE)
-toc()  #took 8.25 min
+toc()  #took 5.5 min
 
 fit3
 
+
+
+
+################################################################
+### Model 4: 3-state HMM w/ covars and effect of time-of-day ###
+################################################################
+
+### Prep HMM components ###
+
+# Define distributions of movement metrics
+dists <- list(step = "gamma2", angle = "wrpcauchy")
+
+# Formula for covars on tpm
+form_hid3 <- ~ cos_hr + sin_hr + dist2water + ndvi + hfi + szn +
+  dist2water:szn + ndvi:szn + hfi:szn
+
+# Define tpm
+hid_covars3 <- MarkovChain$new(data = dat2, n_states = 3, formula = form_hid3)
+
+# Initial observation parameters
+par0 <- list(step = list(mean = c(0.2, 1, 2.25), sd = c(0.15, 0.25, 0.75)),  #step length params
+             angle = list(mu = c(0, 0, 0), rho = c(0.5, 0.8, 0.8)))  #turning angle params
+
+# Formula for covars on data stream params
+form_obs2 <- list(step = list(mean = ~ region + temperature),
+                 angle = list(rho = ~ region + temperature))
+
+# Define observation model
+obs_covars2 <- Observation$new(data = dat2, dists = dists, par = par0, formulas = form_obs2)
+
+### Create model object
+fit4 <- HMM$new(obs = obs_covars2, hid = hid_covars3)
+fit4
+
+
+
+### Fit HMM ###
+
+# Set the number of threads
+TMB::openmp(n = 1)
+
+tic()
+fit4$fit(silent = FALSE)
+toc()  #took 7 min
+
+fit4
+
+
+# Export model
+# saveRDS(fit4, "data_processed/final_3state_hmm.rds")
+
+
+
+###############################
+### Perform model selection ###
+###############################
+
+### By AIC
+aic_df <- data.frame(model = 1:4,
+                     AIC_cond = map(list(fit1, fit2, fit3, fit4),
+                                    ~{.x$AIC_conditional()}) |> 
+                       unlist()
+                     ) |> 
+  mutate(delta_AIC_cond = AIC_cond - min(AIC_cond))
+aic_df
+## Model 4 far and away the best
+## Next closest delta_AIC_cond = 3375
+
+
+### By GOF
+
+## Get pseudoresiduals per model (for step length since not possible for Wrapped Cauchy)
+pr <- map(list(fit1, fit2, fit3, fit4),
+          ~{.x$pseudores()})
+
+# Viz qqplot and ACF per model
+par(mfrow = c(2,2), ask = TRUE)
+
+walk(pr,
+    ~{
+      qqnorm(.x$step); abline(0, 1, col = "red")
+      acf(.x$step)
+    })
+
+par(mfrow = c(1,1), ask = FALSE)
+#All look about the same, although Model 4 better captures lower tail
+
+
+## Do posterior predictive checks
+gof <- function(data) {
+  s <- c(quantile(data$step, seq(0, 1, by = 0.25)),
+         autocor = cor(data$step[-1], data$step[-nrow(data)]))
+}
+tic()
+checks <- map(list(fit1, fit2, fit3, fit4),
+              ~{.x$check(check_fn = gof, silent = FALSE, nsims = 50)},
+              .progress = TRUE)
+toc()
+
+# Plot histograms of simulated statistics
+checks$plot
+
+
+
+
+
+###########################################
+### Annotate tracks and inspect results ###
+###########################################
+
+
 # Check estimated stationary state distrib
-fit3$hid()$delta()
+fit4$hid()$delta()
 # State 1 = 0.47; State 2 = 0.47; State 3 = 0.06
 
 
 # Check regression coeffs on pars
-fit3$coeff_fe()
+fit4$coeff_fe()
 
 
-# Viz effect of covars
-data_plot <- dat2
-data_plot$state <- factor(paste0("State ", fit2$viterbi()))
-
-fit3$plot("obspar", "region", i = "step.mean", covs = data.frame(temperature = 25,
-                                                                 dist2water = 0))
-fit3$plot("obspar", "region", i = "angle.rho", covs = data.frame(temperature = 25,
-                                                                 dist2water = 0))
+## Define mean values for covars
+covar_means <- dat2 |> 
+  select(temperature, ndvi, dist2water, hfi) |> 
+  colMeans() |> 
+  t() |> 
+  data.frame()
 
 
 # Plot transition probabilities as functions of 'Dist2Water'
-plot_hmm_effect(
-  fit3,
+dist2water_hr_p <- plot_hmm_effect(
+  fit4,
   var = "dist2water",
   covs = list(
     region = "KAZA TFCA",
-    temperature = 25,
+    temperature = covar_means$temperature,
     szn = c("Dry", "Wet"),
-    ndvi = 1,
-    hfi = 0,
+    ndvi = covar_means$ndvi,
+    hfi = covar_means$hfi,
     hour = c(2, 8, 14, 20)
     # cos_hr = 0, #avg time (set to -1 for noon, 1 for midnight)
     # sin_hr = 0  #avg time
@@ -1080,49 +457,101 @@ plot_hmm_effect(
   state_names = c("Encamped", "Exploratory", "Transit"),
   rug = TRUE
 ) +
-  facet_grid(szn ~ hour, labeller = label_both) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
+  scale_y_continuous(limits = c(0,1)) +
+  facet_grid(szn ~ hour, labeller = labeller(.cols = label_both)) +
+  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  # scale_color_manual(values = met.brewer("Egypt", n = 3)) +
+  # scale_fill_manual(values = met.brewer("Egypt", n = 3)) +
+  # scale_color_brewer(palette = "Dark2") +
+  # scale_fill_brewer(palette = "Dark2") +
   labs(x = "Dist to water (km)",
-       y = "Stationary state probability",
-      title = "Region = KAZA; temp = 25°C, ndvi = 1; hfi = 0") +
-  theme_bw(base_size = 14)
+       y = "Stationary state probability"#,
+       # title = "Region = KAZA; temp = 25°C, ndvi = 1; hfi = 0"
+       ) +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = 'bold'),
+        panel.grid = element_blank())
 
 
-plot_hmm_effect(
-  fit3,
+dist2water_p <- plot_hmm_effect(
+  fit4,
   var = "dist2water",
   covs = list(
     region = "KAZA TFCA",
-    temperature = 25,
+    temperature = covar_means$temperature,
     szn = c("Dry", "Wet"),
-    ndvi = 1,
-    hfi = 0,
-    cos_hr = 0, #avg time (set to -1 for noon, 1 for midnight) 
+    ndvi = covar_means$ndvi,
+    hfi = covar_means$hfi,
+    # hour = c(2, 8, 14, 20)
+    cos_hr = 0, #avg time (set to -1 for noon, 1 for midnight)
     sin_hr = 0  #avg time
   ),
-  what = "tpm",
+  what = "delta",
   group = "szn",
   n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit")
+  state_names = c("Encamped", "Exploratory", "Transit"),
+  rug = TRUE
 ) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
+  scale_y_continuous(limits = c(0,1)) +
+  facet_grid(~ szn) +
+  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   labs(x = "Dist to water (km)",
-       y = "Transition probability") +
-  theme_bw(base_size = 16)
+       y = "Stationary state probability"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = 'bold'),
+        panel.grid = element_blank())
+
+# Create composite
+dist2water_p + dist2water_hr_p +
+  plot_layout(nrow = 2, guides = "collect") +
+  plot_annotation(tag_levels = 'A') &
+  theme(legend.position = "right")
+
+ggsave("figures/dist2water_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
+
+
+# plot_hmm_effect(
+#   fit4,
+#   var = "dist2water",
+#   covs = list(
+#     region = "KAZA TFCA",
+#     temperature = covar_means$temperature,
+#     szn = c("Dry", "Wet"),
+#     ndvi = covar_means$ndvi,
+#     hfi = covar_means$hfi,
+#     cos_hr = 0, #avg time (set to -1 for noon, 1 for midnight)
+#     sin_hr = 0  #avg time
+#   ),
+#   what = "tpm",
+#   group = "szn",
+#   n_post = 100,
+#   state_names = c("Encamped", "Exploratory", "Transit")
+# ) +
+#   scale_color_brewer(palette = "Dark2") +
+#   scale_fill_brewer(palette = "Dark2") +
+#   labs(x = "Dist to water (km)",
+#        y = "Transition probability") +
+#   theme_bw(base_size = 16)
+
+
+
 
 
 # Plot transition probabilities as functions of 'NDVI'
-plot_hmm_effect(
-  fit3,
+ndvi_hr_p <- plot_hmm_effect(
+  fit4,
   var = "ndvi",
   covs = list(
     region = "KAZA TFCA",
-    dist2water = 5,
+    dist2water = covar_means$dist2water,
     szn = c("Dry", "Wet"),
-    temperature = 25,
-    hfi = 0,
+    temperature = covar_means$temperature,
+    hfi = covar_means$hfi,
     hour = c(2, 8, 14, 20)
     # cos_hr = 0,
     # sin_hr = 0
@@ -1133,51 +562,93 @@ plot_hmm_effect(
   state_names = c("Encamped", "Exploratory", "Transit"),
   rug = TRUE
 ) +
-  facet_grid(szn ~ hour, labeller = label_both) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
+  scale_y_continuous(limits = c(0,1)) +
+  facet_grid(szn ~ hour, labeller = labeller(.cols = label_both)) +
+  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   labs(x = "NDVI",
-       y = "Stationary state probability",
-      title = "dist2water = 5 km, temp = 25°C; hfi = 0") +
-  theme_bw(base_size = 14)
+       y = "Stationary state probability") +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = 'bold'),
+        panel.grid = element_blank())
 
 
-plot_hmm_effect(
-  fit3,
+ndvi_p <- plot_hmm_effect(
+  fit4,
   var = "ndvi",
   covs = list(
     region = "KAZA TFCA",
-    dist2water = 5,
+    dist2water = covar_means$dist2water,
     szn = c("Dry", "Wet"),
-    temperature = 25,
-    hfi = 0,
+    temperature = covar_means$temperature,
+    hfi = covar_means$hfi,
     cos_hr = 0,
     sin_hr = 0
   ),
-  what = "tpm",
+  what = "delta",
   group = "szn",
   n_post = 100,
   state_names = c("Encamped", "Exploratory", "Transit")
 ) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
+  scale_y_continuous(limits = c(0,1)) +
+  facet_grid(~ szn) +
+  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   labs(x = "NDVI",
-       y = "Transition probability") +
-  theme_bw(base_size = 16)
+       y = "Stationary state probability"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = 'bold'),
+        panel.grid = element_blank())
+
+# Create composite
+ndvi_p + ndvi_hr_p +
+  plot_layout(nrow = 2, guides = "collect") +
+  plot_annotation(tag_levels = 'A') &
+  theme(legend.position = "right")
+
+ggsave("figures/ndvi_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
+
+
+# plot_hmm_effect(
+#   fit4,
+#   var = "ndvi",
+#   covs = list(
+#     region = "KAZA TFCA",
+#     temperature = covar_means$temperature,
+#     szn = c("Dry", "Wet"),
+#     dist2water = covar_means$dist2water,
+#     hfi = covar_means$hfi,
+#     cos_hr = 0, #avg time (set to -1 for noon, 1 for midnight)
+#     sin_hr = 0  #avg time
+#   ),
+#   what = "tpm",
+#   group = "szn",
+#   n_post = 100,
+#   state_names = c("Encamped", "Exploratory", "Transit")
+# ) +
+#   scale_color_brewer(palette = "Dark2") +
+#   scale_fill_brewer(palette = "Dark2") +
+#   labs(x = "NDVI",
+#        y = "Transition probability") +
+#   theme_bw(base_size = 16)
+
 
 
 
 # Plot transition probabilities as functions of 'time-of-day'
 plot_hmm_effect(
-  model = fit3,
+  model = fit4,
   var = "hr", # Tell the function to map out the 24-hour cycle
   covs = list(
     region = "KAZA TFCA",
-    dist2water = 5,
-    temperature = 25,
+    dist2water = covar_means$dist2water,
+    temperature = covar_means$temperature,
     szn = c("Dry", "Wet"),
-    ndvi = 1,
-    hfi = 0
+    ndvi = covar_means$ndvi,
+    hfi = covar_means$hfi
   ),
   what = "delta",
   group = "szn",
@@ -1185,54 +656,59 @@ plot_hmm_effect(
   state_names = c("Encamped", "Exploratory", "Transit"),
   rug = TRUE
 ) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
+  # scale_y_continuous(limits = c(0,1)) +
+  facet_grid(~ szn) +
+  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   scale_x_continuous(breaks = seq(0, 24, by = 4)) + # Optional: clean up the time axis
   labs(x = "Time of Day (Hour)",
-       y = "Stationary state probability",
-       title = "Daily Activity Budget",
-       subtitle = "Region = KAZA; temp = 25°C, ndvi = 1; hfi = 0; dist2water = 5 km") +
-  theme_bw(base_size = 14)
+       y = "Stationary state probability") +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = 'bold'),
+        panel.grid = element_blank())
+
+ggsave("figures/time-of-day_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
 
 
-plot_hmm_effect(
-  model = fit3,
-  var = "hr", # Tell the function to map out the 24-hour cycle
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = 5,
-    temperature = 25,
-    szn = c("Dry", "Wet"),
-    ndvi = 1,
-    hfi = 0
-  ),
-  what = "tpm",
-  group = "szn",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  scale_x_continuous(breaks = seq(0, 24, by = 4)) + # Optional: clean up the time axis
-  labs(x = "Time of Day (Hour)",
-       y = "Stationary state probability",
-       title = "Daily Activity Budget",
-       subtitle = "Region = KAZA; temp = 25°C, ndvi = 1; hfi = 0; dist2water = 5 km") +
-  theme_bw(base_size = 14)
+# plot_hmm_effect(
+#   model = fit4,
+#   var = "hr", # Tell the function to map out the 24-hour cycle
+#   covs = list(
+#     region = "KAZA TFCA",
+#     dist2water = covar_means$dist2water,
+#     temperature = covar_means$temperature,
+#     szn = c("Dry", "Wet"),
+#     ndvi = covar_means$ndvi,
+#     hfi = covar_means$hfi
+#   ),
+#   what = "tpm",
+#   group = "szn",
+#   n_post = 100,
+#   state_names = c("Encamped", "Exploratory", "Transit"),
+#   rug = TRUE
+# ) +
+#   scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+#   scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+#   scale_x_continuous(breaks = seq(0, 24, by = 4)) + # Optional: clean up the time axis
+#   labs(x = "Time of Day (Hour)",
+#        y = "Stationary state probability",
+#        title = "Daily Activity Budget") +
+#   theme_bw(base_size = 14)
+
 
 
 
 # Plot transition probabilities as functions of 'HFI'
-plot_hmm_effect(
-  fit3,
+hfi_hr_p <- plot_hmm_effect(
+  fit4,
   var = "hfi",
   covs = list(
     region = "KAZA TFCA",
-    dist2water = 5,
+    dist2water = covar_means$dist2water,
     szn = c("Dry", "Wet"),
-    temperature = 25,
-    ndvi = 1,
+    temperature = covar_means$temperature,
+    ndvi = covar_means$ndvi,
     hour = c(2, 8, 14, 20)
     # cos_hr = 0,
     # sin_hr = 0
@@ -1243,44 +719,85 @@ plot_hmm_effect(
   state_names = c("Encamped", "Exploratory", "Transit"),
   rug = TRUE
 ) +
-  facet_grid(szn ~ hour, labeller = label_both) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
+  scale_y_continuous(limits = c(0,1)) +
+  facet_grid(szn ~ hour, labeller = labeller(.cols = label_both)) +
+  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   labs(x = "HFI",
-       y = "Stationary state probability",
-       title = "dist2water = 5 km, temp = 25°C; ndvi = 1") +
-  theme_bw(base_size = 14)
+       y = "Stationary state probability") +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = 'bold'),
+        panel.grid = element_blank())
 
 
-plot_hmm_effect(
-  fit3,
-  var = "ndvi",
+hfi_p <- plot_hmm_effect(
+  fit4,
+  var = "hfi",
   covs = list(
     region = "KAZA TFCA",
-    dist2water = 5,
+    dist2water = covar_means$dist2water,
     szn = c("Dry", "Wet"),
-    temperature = 25,
-    hfi = 0,
+    temperature = covar_means$temperature,
+    ndvi = covar_means$ndvi,
     cos_hr = 0,
     sin_hr = 0
   ),
-  what = "tpm",
+  what = "delta",
   group = "szn",
   n_post = 100,
   state_names = c("Encamped", "Exploratory", "Transit")
 ) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
-  labs(x = "NDVI",
-       y = "Transition probability") +
-  theme_bw(base_size = 16)
+  scale_y_continuous(limits = c(0,1)) +
+  facet_grid(~ szn) +
+  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  labs(x = "HFI",
+       y = "Stationary state probability") +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = 'bold'),
+        panel.grid = element_blank())
+
+# Create composite
+hfi_p + hfi_hr_p +
+  plot_layout(nrow = 2, guides = "collect") +
+  plot_annotation(tag_levels = 'A') &
+  theme(legend.position = "right")
+
+ggsave("figures/hfi_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
+
+
+# plot_hmm_effect(
+#   fit4,
+#   var = "hfi",
+#   covs = list(
+#     region = "KAZA TFCA",
+#     dist2water = covar_means$dist2water,
+#     szn = c("Dry", "Wet"),
+#     temperature = covar_means$temperature,
+#     ndvi = covar_means$ndvi,
+#     cos_hr = 0,
+#     sin_hr = 0
+#   ),
+#   what = "tpm",
+#   group = "szn",
+#   n_post = 100,
+#   state_names = c("Encamped", "Exploratory", "Transit")
+# ) +
+#   scale_color_brewer(palette = "Dark2") +
+#   scale_fill_brewer(palette = "Dark2") +
+#   labs(x = "HFI",
+#        y = "Transition probability") +
+#   theme_bw(base_size = 16)
+
 
 
 
 
 # Run the function to visualize the effect of temperature
-plot_obs_marginals(
-  hmm_model = fit3, 
+temp_step_p <- plot_obs_marginals(
+  hmm_model = fit4, 
   data = dat2, 
   var = "temperature",       # The variable mapping to the X-axis
   target_par = "step.mean",  # The observation parameter to extract
@@ -1288,24 +805,26 @@ plot_obs_marginals(
   state_names = c("Encamped", "Exploratory", "Transit"), # Optional naming
   covs = list(
     region = c("GL TFCA", "KAZA TFCA"), # Pass both regions so cross_join creates panels for them
-    dist2water = 5,
+    dist2water = covar_means$dist2water,
     szn = "Dry",
-    ndvi = 1,
-    hfi = 0,
+    ndvi = covar_means$ndvi,
+    hfi = covar_means$hfi,
     cos_hr = 0,
     sin_hr = 0
   )
 ) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
+  scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   labs(x = "Temperature (°C)",
-       y = "Est. mean step length",
-       title = "dist2water = 5 km, temp = 25°C; ndvi = 1; hfi = 0") +
-  theme_bw(base_size = 14)
+       y = "Est. mean step length") +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = 'bold'),
+        panel.grid = element_blank())
 
 
-plot_obs_marginals(
-  hmm_model = fit3, 
+temp_angle_p <- plot_obs_marginals(
+  hmm_model = fit4, 
   data = dat2, 
   var = "temperature",       # The variable mapping to the X-axis
   target_par = "angle.rho",  # The observation parameter to extract
@@ -1313,115 +832,120 @@ plot_obs_marginals(
   state_names = c("Encamped", "Exploratory", "Transit"), # Optional naming
   covs = list(
     region = c("GL TFCA", "KAZA TFCA"), # Pass both regions so cross_join creates panels for them
-    dist2water = 5,
+    dist2water = covar_means$dist2water,
     szn = "Dry",
-    ndvi = 1,
-    hfi = 0,
+    ndvi = covar_means$ndvi,
+    hfi = covar_means$hfi,
     cos_hr = 0,
     sin_hr = 0
   )
 ) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
+  scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   labs(x = "Temperature (°C)",
-       y = "Est. conc. turning angle",
-       title = "dist2water = 5 km, temp = 25°C; ndvi = 1; hfi = 0") +
-  theme_bw(base_size = 14)
+       y = "Est. conc. turning angle") +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = 'bold'),
+        panel.grid = element_blank())
+
+# Create composite
+temp_step_p + temp_angle_p +
+  plot_layout(nrow = 2, guides = "collect") +
+  plot_annotation(tag_levels = 'A') &
+  theme(legend.position = "right")
+
+ggsave("figures/temp_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
+
 
 
 
 
 # Run the function to visualize the effect of region
-plot_obs_marginals(
-  hmm_model = fit3, 
+reg_step_p <- plot_obs_marginals(
+  hmm_model = fit4, 
   data = dat2, 
   var = "region",       # The variable mapping to the X-axis
   target_par = "step.mean",  # The observation parameter to extract
   # group = "region",          # What to facet by
   state_names = c("Encamped", "Exploratory", "Transit"), # Optional naming
   covs = list(
-    dist2water = 5,
+    dist2water = covar_means$dist2water,
     szn = "Dry",
-    ndvi = 1,
-    hfi = 0,
+    ndvi = covar_means$ndvi,
+    hfi = covar_means$hfi,
     cos_hr = 0,
     sin_hr = 0,
-    temperature = 25
+    temperature = covar_means$temperature
   )
 ) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
+  scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   labs(x = "Region",
-       y = "Est. mean step length",
-       title = "dist2water = 5 km, temp = 25°C; ndvi = 1; hfi = 0") +
-  theme_bw(base_size = 14)
+       y = "Est. mean step length") +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = 'bold'),
+        panel.grid = element_blank())
 
 
-plot_obs_marginals(
-  hmm_model = fit3, 
+reg_angle_p <- plot_obs_marginals(
+  hmm_model = fit4, 
   data = dat2, 
   var = "region",       # The variable mapping to the X-axis
   target_par = "angle.rho",  # The observation parameter to extract
-  group = "region",          # What to facet by
+  # group = "region",          # What to facet by
   state_names = c("Encamped", "Exploratory", "Transit"), # Optional naming
   covs = list(
-    dist2water = 5,
+    dist2water = covar_means$dist2water,
     szn = "Dry",
-    ndvi = 1,
-    hfi = 0,
+    ndvi = covar_means$ndvi,
+    hfi = covar_means$hfi,
     cos_hr = 0,
     sin_hr = 0,
-    temperature = 25
+    temperature = covar_means$temperature
   )
 ) +
-  scale_color_brewer(palette = "Dark2") +
-  scale_fill_brewer(palette = "Dark2") +
+  scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   labs(x = "Region",
-       y = "Est. conc. turning angle",
-       title = "dist2water = 5 km, temp = 25°C; ndvi = 1; hfi = 0") +
-  theme_bw(base_size = 14)
+       y = "Est. conc. turning angle") +
+  theme_bw(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = 'bold'),
+        panel.grid = element_blank())
+
+# Create composite
+reg_step_p + reg_angle_p +
+  plot_layout(nrow = 2, guides = "collect") +
+  plot_annotation(tag_levels = 'A') &
+  theme(legend.position = "right")
+
+ggsave("figures/region_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
 
 
-
-
-
-
-
-# Plot state-dependent distributions of steps and angles
-fit3$plot_dist("step") +
-  coord_cartesian(ylim = c(0, 3)) +
-  labs(x = "Step Length (km)") +
-  theme_bw(base_size = 16) +
-  theme(legend.position = c(0.85, 0.8))
-
-fit3$plot_dist("angle") +
-  theme_bw(base_size = 16) +
-  theme(legend.position = "none") +
-  labs(x = "Angle (rad)") +
-  scale_x_continuous(breaks = seq(-pi, pi, by = pi/2),
-                     labels = expression(-pi, -pi/2, 0, pi/2, pi))
 
 
 ### Assign behavioral state estimates ###
 
 # Estimate posterior probs of state estimates
-state_probs <- fit3$state_probs()
+state_probs <- fit4$state_probs()
 # state_est <- fit_2state$viterbi()
 
 # Add estimates to data
-tmp3 <- dat2 |> 
+dat3 <- dat2 |> 
   cbind(as.data.frame(state_probs)) |> 
-  mutate(states = fit3$viterbi(),
-         state_est = case_when(state1 > 0.5 ~ 'Encamped',
-                               state2 > 0.5 ~ 'Exploratory',
-                               state3 > 0.5 ~ 'Transit',
+  mutate(states = fit4$viterbi(),
+         state_est = case_when(state1 >= 0.5 ~ 'Encamped',
+                               state2 >= 0.5 ~ 'Exploratory',
+                               state3 >= 0.5 ~ 'Transit',
                                TRUE ~ NA)
   ) |> 
   mutate(across(state_est, \(x) factor(x, levels = c('Encamped','Exploratory','Transit'))))
 
 
 # Plot all tracks and states
-ggplot(tmp3) +
+ggplot(dat3) +
   geom_path(aes(x, y, group = id), color = "grey60") +
   geom_point(aes(x, y, color = factor(state_est)), size = 0.25, alpha = 0.6) +
   scale_color_brewer("State", palette = "Set1") +
@@ -1429,10 +953,10 @@ ggplot(tmp3) +
   facet_wrap(~ region, scales = "free")
 
 # Plot only Encamped locs
-tmp_encamped_gl3 <- tmp3 |> 
+tmp_encamped_gl3 <- dat3 |> 
   filter(state_est == "Encamped",
          region == 'GL TFCA')
-tmp_encamped_kz3 <- tmp3 |> 
+tmp_encamped_kz3 <- dat3 |> 
   filter(state_est == "Encamped",
          region == 'KAZA TFCA')
 
@@ -1515,33 +1039,42 @@ ggplot(tmp_transit_kz3) +
 
 
 # Plot ID 5605
-tmp3_5606 <- tmp3 |> 
+dat3_5606 <- dat3 |> 
   filter(id == 5605)
 
-ggplot(tmp3_5606) +
+ggplot(dat3_5606) +
   # geom_spatraster(data = gl_eswr) +
   # scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
   geom_path(aes(lon, lat, color = factor(states), group = id), size = 0.25, alpha = 0.6) +
   geom_point(aes(lon, lat, color = factor(states)), size = 0.25, alpha = 0.6) +
   scale_color_brewer("State", palette = "Set1") +
   theme_bw(base_size = 14) +
-  coord_sf(xlim = range(tmp3_5606$lon),
-           ylim = range(tmp3_5606$lat))
+  coord_sf(xlim = range(dat3_5606$lon),
+           ylim = range(dat3_5606$lat))
 
-ggplot(tmp3_5606) +
+ggplot(dat3_5606) +
   geom_spatraster(data = gl_eswr) +
   scale_fill_viridis_c("ESWr", option = "inferno", direction = 1) +
   geom_path(aes(lon, lat, color = factor(states), group = id), size = 0.25, alpha = 0.6) +
   geom_point(aes(lon, lat, color = factor(states)), size = 0.25, alpha = 0.6) +
   scale_color_brewer("State", palette = "Set1") +
   theme_bw(base_size = 14) +
-  coord_sf(xlim = range(tmp3_5606$lon),
-           ylim = range(tmp3_5606$lat))
+  coord_sf(xlim = range(dat3_5606$lon),
+           ylim = range(dat3_5606$lat))
 
-ggplot(tmp3_5606) +
+ggplot(dat3_5606) +
   geom_spatraster(data = gl_eswr) +
   scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
   geom_path(aes(lon, lat, group = id), size = 0.25, alpha = 0.6) +
   theme_bw(base_size = 14) +
-  coord_sf(xlim = range(tmp3_5606$lon),
-           ylim = range(tmp3_5606$lat))
+  coord_sf(xlim = range(dat3_5606$lon),
+           ylim = range(dat3_5606$lat))
+
+
+
+
+###############################
+### Export annotated tracks ###
+###############################
+
+write_csv(dat3, "data_processed/annotated_tracks.csv")
