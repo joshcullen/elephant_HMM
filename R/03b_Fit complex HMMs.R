@@ -102,6 +102,28 @@ dat2 |>
 
 
 
+#####################################################
+### Explore differences in covars between regions ###
+#####################################################
+
+## Distance-to-water
+t.test(dist2water ~ region, data = dat, var.equal = F)
+# *signif diff; only by 0.5°C higher for KAZA (on avg)
+
+## Temperature
+t.test(temperature ~ region, data = dat, var.equal = F)
+# *signif diff; GL elephants are 2.2 km closer to water (on avg)
+
+## NDVI
+t.test(ndvi ~ region, data = dat, var.equal = F)
+# *signif diff; NDVI only 0.05 higher in GL (on avg)
+
+## HFI
+t.test(hfi ~ region, data = dat, var.equal = F)
+# *signif diff; HFI only 0.8 higher in KAZA (on avg)
+
+
+
 
 ###########################
 ### Prep HMM components ###
@@ -248,7 +270,7 @@ fit2
 ### Fit HMM ###
 
 # Set the number of threads
-TMB::openmp(n = 1)
+# TMB::openmp(n = 1)
 
 tic()
 fit2$fit(silent = FALSE)
@@ -301,7 +323,7 @@ fit3
 ### Fit HMM ###
 
 # Set the number of threads
-TMB::openmp(n = 1)
+# TMB::openmp(n = 1)
 
 tic()
 fit3$fit(silent = FALSE)
@@ -348,7 +370,7 @@ fit4
 ### Fit HMM ###
 
 # Set the number of threads
-TMB::openmp(n = 1)
+# TMB::openmp(n = 1)
 
 tic()
 fit4$fit(silent = FALSE)
@@ -398,19 +420,20 @@ par(mfrow = c(1,1), ask = FALSE)
 
 
 ## Do posterior predictive checks
-gof <- function(data) {
-  s <- c(quantile(data$step, seq(0, 1, by = 0.25)),
-         autocor = cor(data$step[-1], data$step[-nrow(data)]))
-}
-tic()
-checks <- map(list(fit1, fit2, fit3, fit4),
-              ~{.x$check(check_fn = gof, silent = FALSE, nsims = 50)},
-              .progress = TRUE)
-toc()
+# gof <- function(data) {
+#   s <- c(quantile(data$step, seq(0, 1, by = 0.25)),
+#          autocor = cor(data$step[-1], data$step[-nrow(data)]))
+# }
+# tic()
+# checks <- map(list(fit1, fit2, fit3, fit4),
+#               ~{.x$check(check_fn = gof, silent = FALSE, nsims = 50)})
+# toc()  #took 58 min
 
 # Plot histograms of simulated statistics
-checks$plot
-
+# checks[[1]]$plot
+# checks[[2]]$plot
+# checks[[3]]$plot
+# checks[[4]]$plot
 
 
 
