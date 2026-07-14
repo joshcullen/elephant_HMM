@@ -338,3 +338,44 @@ plot_obs_marginals <- function(hmm_model,
   
   return(p_out)
 }
+
+#----------------------------
+
+# Function to build curves for state-dependent distributions
+build_statedep_curves <- function(row_idx, var_name, grid, region_name) {
+  
+  # 1. Extract the parameter matrix for this specific prediction row (Region)
+  par_matrix <- obs_preds[, , row_idx]
+  
+  # 2. Isolate only the parameters belonging to the target variable (e.g., "step.mean", "step.sd")
+  var_pars <- par_matrix[startsWith(rownames(par_matrix), paste0(var_name, ".")), , drop = FALSE]
+  
+  vals <- matrix(NA, nrow = length(grid), ncol = n_states + 1)
+  
+  # 3. Generate PDFs weighted by the Viterbi proportions
+  for (state in 1:n_states) {
+    args <- list(grid)
+    args <- c(args, as.numeric(var_pars[, state])) # Append parameters for this state
+    
+    # Extract the internal {hmmTMB} PDF function for this variable
+    pdf_func <- fit4$obs()$dists()[[var_name]]$pdf()
+    
+    # Calculate weighted density
+    vals[, state] <- state_weights[state] * do.call(pdf_func, args)
+  }
+  
+  # 4. Calculate the Total Mixture curve
+  vals[, n_states + 1] <- rowSums(vals[, 1:n_states])
+  
+  # 5. Format to a neat dataframe
+  state_labels <- c("Encamped", "Exploratory", "Transit") # Update with your 2- or 3-state names
+  state_labels <- c(state_labels[1:n_states], "Total Mixture")
+  
+  data.frame(
+    x = rep(grid, times = n_states + 1),
+    y = as.vector(vals),
+    State = rep(state_labels, each = length(grid)),
+    region = region_name,
+    variable = ifelse(var_name == "step", "Step Length (km)", "Turning Angle (rad)")
+  )
+}
