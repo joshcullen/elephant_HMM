@@ -460,6 +460,110 @@ covar_means <- dat2 |>
   data.frame()
 
 
+## Viz state-dependent distributions
+v_states <- fit4$viterbi()  #Get state sequence for weighting curves
+
+# Calculate the proportional weight of each state
+n_states <- fit4$obs()$nstates()
+state_weights <- sapply(1:n_states, function(s) {
+  length(which(v_states == s)) / length(v_states)
+})
+
+
+# Generate marginal effects of Obs params per region
+covs_df <- data.frame(
+  temperature = covar_means$temperature,
+  region = c("GL TFCA", "KAZA TFCA"), # Replace with your actual region names
+  cos_hr = 0,
+  sin_hr = 0,
+  dist2water = covar_means$dist2water,
+  ndvi = covar_means$ndvi,
+  hfi = covar_means$hfi,
+  szn = 'Dry'
+)
+
+obs_preds <- fit4$predict(what = "obspar", newdata = covs_df)
+
+
+# Define the continuous grids for drawing smooth lines
+step_grid <- seq(0, max(dat2$step, na.rm = TRUE), length.out = 1000)
+angle_grid <- seq(-pi, pi, length.out = 1000)
+
+# Build curves for state-dependent distributions per region
+combined_cov_curves <- bind_rows(
+  build_statedep_curves(row_idx = 1, var_name = "step", grid = step_grid, region_name = "GL TFCA"),
+  build_statedep_curves(row_idx = 1, var_name = "angle", grid = angle_grid, region_name = "GL TFCA"),
+  build_statedep_curves(row_idx = 2, var_name = "step", grid = step_grid, region_name = "KAZA TFCA"),
+  build_statedep_curves(row_idx = 2, var_name = "angle", grid = angle_grid, region_name = "KAZA TFCA")
+) |> 
+  mutate(State = factor(State, levels = c('Encamped','Exploratory','Transit','Total Mixture')))
+
+# 3. Plot!
+ggplot() +
+  # Background raw data histograms (Ensure tracking_long has the 'region' column!)
+  geom_histogram(data = dat2 |> 
+                   pivot_longer(cols = c(step, angle), names_to = "variable", values_to = "value") |> 
+                   mutate(variable = ifelse(variable == 'step', 'Step Length (km)', 'Turning Angle (rad)')),
+                 aes(x = value, y = after_stat(density)), 
+                 binwidth = NULL, fill = "gray60", color = "white", alpha = 0.9) +
+  
+  # Custom mathematically predicted curves
+  geom_line(data = combined_cov_curves, aes(x = x, y = y, color = State, linetype = State,
+                                            linewidth = State)) +
+  scale_color_manual(values = c(wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)], "black")) +
+  
+  # Grid layout
+  ggh4x::facet_grid2(region ~ variable, scales = "free", independent = "all", switch = "x") + 
+  
+  # X-axis scales
+  ggh4x::facetted_pos_scales(
+    x = list(
+      variable == "Step Length (km)" ~ scale_x_continuous(),
+      variable == "Turning Angle (rad)" ~ scale_x_continuous(
+        breaks = seq(-pi, pi, by = pi/2),
+        labels = c("-\u03c0", "-\u03c0/2", "0", "\u03c0/2", "\u03c0")
+      )
+    )
+  ) +
+  
+  # Styling
+  # scale_color_manual(values = c(
+  #   "Encamped" = "#1b9e77", 
+  #   "Exploratory" = "#d95f02", 
+  #   "Transit" = "#7570b3", 
+  #   "Total Mixture" = "black"
+  # )) +
+  scale_linetype_manual(values = c(
+    "Encamped" = "solid", 
+    "Exploratory" = "solid", 
+    "Transit" = "solid", 
+    "Total Mixture" = "dashed"
+  )) +
+  scale_linewidth_manual(values = c(
+    "Encamped" = 1.1, 
+    "Exploratory" = 1.1, 
+    "Transit" = 1.1, 
+    "Total Mixture" = 0.5  # Thinner line to de-emphasize
+  )) +
+  labs(x = NULL, y = "Density") +
+  theme_bw(base_size = 14) +
+  theme(
+    legend.position = "right",
+    strip.background = element_blank(),
+    strip.text = element_text(face = "bold"),
+    panel.grid = element_blank(),
+    strip.placement = "outside" 
+  )
+
+
+ggsave("figures/State-dependent distribs.png", width = 10, height = 8, units = "in", dpi = 400)
+
+
+
+
+
+
+
 # Plot transition probabilities as functions of 'Dist2Water'
 dist2water_hr_p <- plot_hmm_effect(
   fit4,
