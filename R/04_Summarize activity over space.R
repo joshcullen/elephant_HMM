@@ -190,3 +190,103 @@ kz_pa_summ_tbl2 <- kz_pa_summ_tbl |>
   mutate(behav_sum = sum(Transit + Encamped + Exploratory)) |> 
   filter(behav_sum > 0.1 & !is.na(behav_sum),
          !is.na(IUCN) & IUCN != "None")
+
+
+
+
+
+################################################
+### Create maps focused on areas outside NPs ###
+################################################
+
+table(gl_pa_summ$Designatio)
+table(kz_pa_summ$Designatio)
+# Need to aggregate designations for KAZA
+
+kz_pa_summ2 <- kz_pa_summ |> 
+  mutate(designation = case_when(str_detect(Designatio, 'Conservancy') ~ 'Conservancy',
+                                 str_detect(Designatio, 'Forest Reserve') ~ 'Forest Reserve',
+                                 TRUE ~ Designatio)) |> 
+  filter(designation %in% c('Conservancy','Forest Reserve', 'Game Management Area'))
+
+
+
+
+
+## GL
+gl_pa_map <- ggplot() +
+  geom_sf(data = af_bds_gl) +
+  geom_sf(data = gl_tfca, fill = "transparent", color = 'black', linewidth = 0.5) +
+  geom_sf(data = gl_hydro, color = "lightblue", fill = "lightblue") +
+  geom_sf(data = gl_pa |> 
+            filter(str_detect(Designatio, "Conservancy|Forest Reserve|Game Management")) |> 
+            mutate(designation = case_when(str_detect(Designatio, 'Conservancy') ~ 'Conservancy',
+                                           str_detect(Designatio, 'Forest Reserve') ~ 'Forest Reserve',
+                                           TRUE ~ Designatio)),
+          aes(fill = designation), color = 'black', linewidth = 0.1) +
+  geom_sf(data = gl_pa |> 
+            filter(Designatio == 'National Park'), fill = "grey", color = 'black',
+          linewidth = 0.3) +
+  geom_sf(data = gl_pa_summ |> 
+               filter(Designatio != 'National Park') |> 
+               drop_na(state_est), size = 0.1, alpha = 0.2) +
+  # scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual("Land\nDesignation", values = c('orange')) +
+  scale_x_continuous(breaks = 32:35) +
+  scale_y_continuous(breaks = -25:-23) +
+  labs(x = "", y = "") +
+  theme_bw() +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold"),
+        panel.grid = element_blank()) +
+  coord_sf(xlim = range(gl_dat$lon),
+           ylim = range(gl_dat$lat),
+           expand = TRUE) #+
+  # facet_wrap(~ state_est, nrow = 2)
+
+# gl_pa_map2 <- lemon::reposition_legend(gl_pa_map, 'center', panel='panel-2-2')
+
+
+# ggsave("figures/GL map out NPs.png", plot = gl_pa_map2, width = 6, height = 5, units = "in", dpi = 400)
+ggsave("figures/GL map out NPs2.png", plot = gl_pa_map, width = 6, height = 5, units = "in", dpi = 400)
+
+
+
+
+## KAZA
+kz_pa_map <- ggplot(kz_pa_summ2 |> 
+                      drop_na(state_est)) +
+  geom_sf(data = af_bds_kz) +
+  geom_sf(data = kz_water, color = "lightblue", fill = "lightblue") +
+  geom_sf(data = kz_rivers_clip, color = "lightblue", fill = "lightblue", linewidth = (1 / as.integer(kz_rivers_clip$PPF_CLASS))) +
+  geom_sf(data = kz_pa |> 
+            filter(str_detect(Designatio, "Conservancy|Forest Reserve|Game Management")) |> 
+            mutate(designation = case_when(str_detect(Designatio, 'Conservancy') ~ 'Conservancy',
+                                           str_detect(Designatio, 'Forest Reserve') ~ 'Forest Reserve',
+                                           TRUE ~ Designatio)),
+          aes(fill = designation), color = 'black', linewidth = 0.1) +
+  geom_sf(data = kz_pa |> 
+            filter(Designatio == 'National Park'), fill = "grey", color = 'black',
+          linewidth = 0.3) +
+  geom_sf(data = kz_tfca, fill = "transparent", color = 'black', linewidth = 0.5) +
+  geom_sf(data = kz_pa_summ2 |> 
+               drop_na(state_est), size = 0.1, alpha = 0.2) +
+  # scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
+  scale_fill_manual("Land\nDesignation", values = c('orange','forestgreen','gold')) +
+  scale_x_continuous(breaks = 24:26) +
+  scale_y_continuous(breaks = -18:-16) +
+  labs(x = "", y = "") +
+  theme_bw() +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold"),
+        panel.grid = element_blank()) +
+  coord_sf(xlim = range(kz_dat$lon),
+           ylim = range(kz_dat$lat),
+           expand = TRUE) #+
+  # facet_wrap(~ state_est, nrow = 2)
+
+# kz_pa_map2 <- lemon::reposition_legend(kz_pa_map, 'center', panel='panel-2-2')
+
+
+# ggsave("figures/KAZA map out NPs.png", plot = kz_pa_map2, width = 6, height = 5, units = "in", dpi = 400)
+ggsave("figures/KAZA map out NPs2.png", plot = kz_pa_map, width = 6, height = 4, units = "in", dpi = 400)
