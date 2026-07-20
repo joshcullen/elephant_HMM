@@ -54,6 +54,7 @@ af_bds_kz <- africa_bounds |>
 gl_fence <- st_read("data_raw/spatial_layers/GL_TFCA/Barriers/GLTFCA_Fence/gltp_lnpCommunityBarrierFenceLine.shp")
 gl_tfca <- st_read("data_raw/spatial_layers/GL_TFCA/PAandTFCABoundaries/gltfca_boundary.shp")
 gl_pa <- st_read("data_raw/spatial_layers/GL_TFCA/PAandTFCABoundaries/gltfca_protectedAreasDetailed.shp")
+gl_hydro <- st_read("data_raw/spatial_layers/GL_TFCA/Hydrology/Hydrology/gltp_hydrologyAlign.shp")
 
 kz_tfca <- st_read("data_raw/spatial_layers/KAZA_TFCA/PA & TFCA Boundaries/kaza_tfcaBoundary.shp")
 kz_sanc <- st_read("data_raw/spatial_layers/KAZA_TFCA/PA & TFCA Boundaries/kazaZB_simalaha_sanctuaries.shp")
@@ -1172,9 +1173,9 @@ dat3_5606 <- dat3 |>
 ggplot(dat3_5606) +
   # geom_spatraster(data = gl_eswr) +
   # scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
-  geom_path(aes(lon, lat, color = factor(states), group = id), size = 0.25, alpha = 0.6) +
+  geom_path(aes(lon, lat, color = factor(states), group = id), linewidth = 0.25, alpha = 0.6) +
   geom_point(aes(lon, lat, color = factor(states)), size = 0.25, alpha = 0.6) +
-  scale_color_brewer("State", palette = "Set1") +
+  scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   theme_bw(base_size = 14) +
   coord_sf(xlim = range(dat3_5606$lon),
            ylim = range(dat3_5606$lat))
@@ -1184,7 +1185,7 @@ ggplot(dat3_5606) +
   scale_fill_viridis_c("ESWr", option = "inferno", direction = 1) +
   geom_path(aes(lon, lat, color = factor(states), group = id), size = 0.25, alpha = 0.6) +
   geom_point(aes(lon, lat, color = factor(states)), size = 0.25, alpha = 0.6) +
-  scale_color_brewer("State", palette = "Set1") +
+  scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   theme_bw(base_size = 14) +
   coord_sf(xlim = range(dat3_5606$lon),
            ylim = range(dat3_5606$lat))
@@ -1197,7 +1198,26 @@ ggplot(dat3_5606) +
   coord_sf(xlim = range(dat3_5606$lon),
            ylim = range(dat3_5606$lat))
 
+ggplot(dat3_5606) +
+  geom_sf(data = af_bds_gl) +
+  geom_sf(data = gl_pa, color = 'black', linewidth = 1) +
+  geom_sf(data = gl_hydro, color = "lightblue", fill = "lightblue") +
+  # geom_spatraster(data = gl_eswr) +
+  # scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
+  geom_path(aes(lon, lat, group = id), size = 0.25, alpha = 0.6) +
+  geom_point(aes(lon, lat, color = factor(states)), size = 0.25, alpha = 0.6) +
+  scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)],
+                     labels = c('Encamped','Exploratory','Transit')) +
+  labs(x = NULL, y = NULL) +
+  scale_x_continuous(breaks = c(32, 32.5, 33)) +
+  scale_y_continuous(breaks = c(-24, -23.5)) +
+  theme_bw(base_size = 14) +
+  theme(legend.position = "top") +
+  guides(color = guide_legend(override.aes = list(size = 3))) +
+  coord_sf(xlim = range(dat3_5606$lon),
+           ylim = range(dat3_5606$lat))
 
+ggsave("figures/focal annotated track.png", width = 10, height = 8, units = "in", dpi = 400)
 
 
 ###############################

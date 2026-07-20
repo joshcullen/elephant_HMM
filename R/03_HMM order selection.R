@@ -10,6 +10,7 @@ library(sf)
 library(tictoc)
 library(MetBrewer)
 library(ggh4x)
+library(maptiles)
 
 # source("R/utils.R")
 
@@ -38,6 +39,22 @@ ggplot(dat2) +
   scale_color_manual(values = col.pal, guide = "none") +
   theme_bw(base_size = 14) +
   facet_wrap(~ region, scales = "free")
+
+
+
+# Country boundaries
+africa_bounds <- ne_countries(scale = 10, continent = "Africa")
+af_bds_gl <- africa_bounds |> 
+  filter(admin %in% c("South Africa", "Mozambique", "Zimbabwe"))
+af_bds_kz <- africa_bounds |> 
+  filter(admin %in% c("Zambia", "Zimbabwe", "Botswana", "Namibia", "Angola"))
+
+# Park boundaries
+gl_tfca <- st_read("data_raw/spatial_layers/GL_TFCA/PAandTFCABoundaries/gltfca_boundary.shp")
+gl_pa <- st_read("data_raw/spatial_layers/GL_TFCA/PAandTFCABoundaries/gltfca_protectedAreasDetailed.shp")
+
+kz_tfca <- st_read("data_raw/spatial_layers/KAZA_TFCA/PA & TFCA Boundaries/kaza_tfcaBoundary.shp")
+kz_pa <- st_read("data_raw/spatial_layers/KAZA_TFCA/PA & TFCA Boundaries/kaza_protectedAreasDetailed.shp")
 
 
 
@@ -569,3 +586,112 @@ ggplot() +
   )
 
 ggsave("figs/Fig S1.png", width = 10, height = 8, units = "in", dpi = 400)
+
+
+
+
+
+#############################
+### Create maps of tracks ###
+#############################
+
+# Country name placement
+gl_ctry_nm <- data.frame(name = af_bds_gl$admin,
+                         lon = c(31.33, 31.28, 33.8),
+                         lat = c(-24.8, -22.1, -24))
+kz_ctry_nm <- data.frame(name = af_bds_kz$admin,
+                         lon = c(24, 25.5, 23, 24.5, 26.3),
+                         lat = c(-17.8, -17, -17.5, -18.8, -18.5))
+
+### Get ESRI World Topography basemap
+gl_aoi <- st_bbox(c(xmin = 31, ymin = -25.5, xmax = 35, ymax = -22), crs = 4326) |> 
+  st_as_sfc()
+# gl_tiles <- get_tiles(x = gl_aoi, provider = "Esri.WorldTopoMap", zoom = 8)
+gl_tiles <- get_tiles(x = gl_aoi, provider = "Esri.WorldImagery", zoom = 8)
+
+
+kz_aoi <- st_bbox(c(xmin = 22.8, ymin = -19.1, xmax = 27, ymax = -14.9), crs = 4326) |> 
+  st_as_sfc()
+# gl_tiles <- get_tiles(x = gl_aoi, provider = "Esri.WorldTopoMap", zoom = 8)
+kz_tiles <- get_tiles(x = kz_aoi, provider = "Esri.WorldImagery", zoom = 8)
+
+
+
+
+## GL
+# ggplot() +
+#   geom_sf(data = af_bds_gl, fill = "grey90") +
+#   geom_sf(data = gl_hydro, color = "lightblue3", fill = "lightblue3") +
+#   geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic",
+#             size = 6, color = "grey40") +
+#   geom_sf(data = gl_pa |> 
+#             filter(Name %in% c('Kruger','Limpopo')), fill = "transparent", linewidth = 0.75) +
+#   geom_path(dat = dat, aes(lon, lat, color = factor(id))) +
+#   # geom_point(dat = dat, aes(lon, lat, color = factor(id)), size = 0.25) +
+#   scale_color_manual(values = col.pal, guide = "none") +
+#   scale_x_continuous(breaks = 31:35) +
+#   scale_y_continuous(breaks = -25:22) +
+#   theme_bw() +
+#   labs(x = NULL, y = NULL) +
+#   theme(panel.grid = element_blank()) +
+#   coord_sf(xlim = c(31,35),
+#            ylim = c(-25.5,-22),
+#            expand = TRUE)
+
+
+
+gl_map <- ggplot() +
+  geom_spatraster_rgb(data = gl_tiles) +
+  geom_sf(data = af_bds_gl, color = "grey90", fill = NA) +
+  # geom_sf(data = gl_hydro, color = "lightblue3", fill = "lightblue3") +
+  geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic",
+            size = 4, color = "grey90") +
+  geom_sf(data = gl_pa |>
+            filter(Name %in% c('Kruger','Limpopo')), fill = NA, color = 'black', linewidth = 1) +
+  geom_path(dat = dat |> 
+              filter(region == 'GL TFCA'), aes(lon, lat, color = factor(id))) +
+  # geom_point(dat = dat, aes(lon, lat, color = factor(id)), size = 0.25) +
+  # scale_color_manual(values = col.pal, guide = "none") +
+  scale_color_manual(values = met.brewer('Archambault', n = 7)[c(1:2,4,6:7)], guide = "none") +
+  scale_x_continuous(breaks = 31:35) +
+  scale_y_continuous(breaks = -25:22) +
+  theme_bw() +
+  labs(x = NULL, y = NULL) +
+  theme(panel.grid = element_blank()) +
+  coord_sf(xlim = c(31,35),
+           ylim = c(-25.5,-22),
+           expand = FALSE)
+
+
+
+
+## KAZA
+kz_map <- ggplot() +
+  geom_spatraster_rgb(data = kz_tiles) +
+  geom_sf(data = af_bds_kz, color = "grey90", fill = NA) +
+  geom_text(data = kz_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic",
+            , color = "grey90") +
+  geom_sf(data = kz_tfca, fill = NA, linewidth = 1, color = 'black') +
+  geom_sf(data = kz_pa |>
+            filter(Designatio == 'National Park'), fill = NA, color = 'black', linewidth = 0.5) +
+  geom_path(dat = dat |> 
+              filter(region == 'KAZA TFCA'), aes(lon, lat, color = factor(id))) +
+  labs(x = NULL, y = NULL) +
+  scale_x_continuous(breaks = 23:27) +
+  # scale_y_continuous(breaks = -19:-15) +
+  theme_bw() +
+  theme(legend.position = "none") +
+  coord_sf(xlim = c(22.8, 27),
+           ylim = c(-19.1, -14.9),
+           expand = FALSE)
+
+
+## Africa inset map
+af_map <- ggplot() +
+  geom_sf(data = africa_bounds, color = "grey30", fill = "grey70") +
+  geom_sf(data = gl_aoi, color = met.brewer('Egypt', n = 4)[1], fill = NA, linewidth = 1) +
+  geom_sf(data = kz_aoi, color = met.brewer('Egypt', n = 4)[2], fill = NA, linewidth = 1) +
+  theme_bw() +
+  theme(panel.grid = element_blank()) +
+  coord_sf(xlim = c(-20, 50),
+           ylim = c(-40, 40))
