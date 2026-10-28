@@ -717,7 +717,8 @@ ndvi_p <- plot_hmm_effect(
   what = "delta",
   group = "szn",
   n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit")
+  state_names = c("Encamped", "Exploratory", "Transit"),
+  rug = TRUE
 ) +
   scale_y_continuous(limits = c(0,1)) +
   facet_grid(~ szn) +
@@ -874,7 +875,8 @@ hfi_p <- plot_hmm_effect(
   what = "delta",
   group = "szn",
   n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit")
+  state_names = c("Encamped", "Exploratory", "Transit"),
+  rug = TRUE
 ) +
   scale_y_continuous(limits = c(0,1)) +
   facet_grid(~ szn) +

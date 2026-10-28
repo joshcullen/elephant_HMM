@@ -413,9 +413,12 @@ temp_interp |>
 
   ggplot() +
   geom_point(aes(date, temperature, color = type)) +
-  scale_color_brewer(palette = "Dark2") +
+  scale_color_brewer("Data type", palette = "Dark2") +
+  labs(x = "Date", y = "Temperature (°C)") +
   theme_bw(base_size = 14) +
   facet_wrap(~ id, scales = "free_x")
+
+ggsave("figures/Fig S1.png", width = 12, height = 8, units = "in", dpi = 400)
 
 
 # Join interpolated temp to full SSM data

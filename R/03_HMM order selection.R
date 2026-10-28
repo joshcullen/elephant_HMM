@@ -11,6 +11,9 @@ library(tictoc)
 library(MetBrewer)
 library(ggh4x)
 library(maptiles)
+library(tidyterra)
+library(patchwork)
+library(grid)
 
 # source("R/utils.R")
 
@@ -585,7 +588,7 @@ ggplot() +
     panel.grid = element_blank()
   )
 
-ggsave("figs/Fig S1.png", width = 10, height = 8, units = "in", dpi = 400)
+ggsave("figures/Fig S2.png", width = 10, height = 8, units = "in", dpi = 400)
 
 
 
@@ -644,10 +647,9 @@ gl_map <- ggplot() +
   geom_spatraster_rgb(data = gl_tiles) +
   geom_sf(data = af_bds_gl, color = "grey90", fill = NA) +
   # geom_sf(data = gl_hydro, color = "lightblue3", fill = "lightblue3") +
+  geom_sf(data = gl_pa, fill = NA, color = 'black', linewidth = 0.75) +
   geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic",
             size = 4, color = "grey90") +
-  geom_sf(data = gl_pa |>
-            filter(Name %in% c('Kruger','Limpopo')), fill = NA, color = 'black', linewidth = 1) +
   geom_path(dat = dat |> 
               filter(region == 'GL TFCA'), aes(lon, lat, color = factor(id))) +
   # geom_point(dat = dat, aes(lon, lat, color = factor(id)), size = 0.25) +
@@ -660,7 +662,8 @@ gl_map <- ggplot() +
   theme(panel.grid = element_blank()) +
   coord_sf(xlim = c(31,35),
            ylim = c(-25.5,-22),
-           expand = FALSE)
+           expand = FALSE) +
+  labs(tag = "C")
 
 
 
@@ -669,11 +672,10 @@ gl_map <- ggplot() +
 kz_map <- ggplot() +
   geom_spatraster_rgb(data = kz_tiles) +
   geom_sf(data = af_bds_kz, color = "grey90", fill = NA) +
+  # geom_sf(data = kz_tfca, fill = NA, linewidth = 1, color = 'black') +
+  geom_sf(data = kz_pa, fill = NA, color = 'black', linewidth = 0.75) +
   geom_text(data = kz_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic",
-            , color = "grey90") +
-  geom_sf(data = kz_tfca, fill = NA, linewidth = 1, color = 'black') +
-  geom_sf(data = kz_pa |>
-            filter(Designatio == 'National Park'), fill = NA, color = 'black', linewidth = 0.5) +
+            color = "grey90") +
   geom_path(dat = dat |> 
               filter(region == 'KAZA TFCA'), aes(lon, lat, color = factor(id))) +
   labs(x = NULL, y = NULL) +
@@ -683,7 +685,8 @@ kz_map <- ggplot() +
   theme(legend.position = "none") +
   coord_sf(xlim = c(22.8, 27),
            ylim = c(-19.1, -14.9),
-           expand = FALSE)
+           expand = FALSE) +
+  labs(tag = "B")
 
 
 ## Africa inset map
@@ -692,6 +695,19 @@ af_map <- ggplot() +
   geom_sf(data = gl_aoi, color = met.brewer('Egypt', n = 4)[1], fill = NA, linewidth = 1) +
   geom_sf(data = kz_aoi, color = met.brewer('Egypt', n = 4)[2], fill = NA, linewidth = 1) +
   theme_bw() +
-  theme(panel.grid = element_blank()) +
+  theme(panel.grid = element_blank(),
+        plot.margin = margin(t = 20, r = 5.5, b = 5.5, l = 5.5, unit = "pt")) +
   coord_sf(xlim = c(-20, 50),
-           ylim = c(-40, 40))
+           ylim = c(-40, 40),
+           clip = "off") +
+  annotate("text", x = -40, y = 49, label = "A", size = 6)
+
+
+
+# Create composite fig
+composite_plot <- af_map / (kz_map | gl_map) +
+  plot_layout(heights = c(1, 1.5))
+
+ggsave("figures/Fig 1.png", width = 10, height = 8, units = "in", dpi = 400)
+
+

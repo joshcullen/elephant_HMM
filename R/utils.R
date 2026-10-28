@@ -49,7 +49,7 @@ plot_hmm_effect <- function(model,
                             data = NULL,
                             group = NULL,
                             state_names = NULL,
-                            rug = FALSE) {
+                            rug = TRUE) {
   
   what <- match.arg(what)
   
@@ -145,10 +145,26 @@ plot_hmm_effect <- function(model,
       labs(x = var, y = what, color = legend_label) +
       theme_bw()
     
+    # --- NEW: Filter raw data for the rug plot to strictly match the specified covs grid ---
+    rug_data <- data |> 
+      rename(hour = hr)
+    if (rug && !is.null(rug_data)) {
+      for (cv in names(covs)) {
+        if (cv %in% names(rug_data)) {
+          # Only strictly filter if the covariate defines multiple discrete levels (like hour or szn)
+          # or if it is categorical (like region). 
+          # Skip length-1 numeric variables (like means) because exact matching would drop all rows.
+          if (length(covs[[cv]]) > 1 || is.character(covs[[cv]]) || is.factor(covs[[cv]])) {
+            rug_data <- rug_data[rug_data[[cv]] %in% covs[[cv]], , drop = FALSE]
+          }
+        }
+      }
+    }
+    
     # NEW: Add rug plot layer before faceting
     if (rug && !is.null(data[[var]])) { # Added safety check for rug
       p_out <- p_out + geom_rug(
-        data = data,
+        data = rug_data,
         aes(x = .data[[var]]),
         inherit.aes = FALSE,
         sides = "b",
@@ -195,10 +211,27 @@ plot_hmm_effect <- function(model,
     ) +
     theme_bw()
   
+  
+  # --- NEW: Filter raw data for the rug plot to strictly match discrete/grouping grid variables ---
+  rug_data <- data |> 
+    rename(hour = hr)
+  if (rug && !is.null(rug_data)) {
+    for (cv in names(covs)) {
+      if (cv %in% names(rug_data)) {
+        # Only strictly filter if the covariate defines multiple discrete levels (like hour or szn)
+        # or if it is categorical (like region). 
+        # Skip length-1 numeric variables (like means) because exact matching would drop all rows.
+        if (length(covs[[cv]]) > 1 || is.character(covs[[cv]]) || is.factor(covs[[cv]])) {
+          rug_data <- rug_data[rug_data[[cv]] %in% covs[[cv]], , drop = FALSE]
+        }
+      }
+    }
+  }
+  
   # NEW: Add rug plot layer before faceting
   if (rug && !is.null(data[[var]])) { # Added safety check for rug
     p_out <- p_out + geom_rug(
-      data = data,
+      data = rug_data,
       aes(x = .data[[var]]),
       inherit.aes = FALSE,
       sides = "b",

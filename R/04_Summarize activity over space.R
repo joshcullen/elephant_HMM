@@ -164,6 +164,16 @@ gl_pa_summ_tbl <- gl_pa_summ |>
   pivot_wider(names_from = state_est, values_from = perc) |> 
   arrange(Designatio, Name)
 
+gl_pa_summ_tbl2 <- gl_pa_summ_tbl |> 
+  mutate(Designatio = ifelse(is.na(Designatio), 'Unprotected', Designatio)) |> 
+  relocate(c(Exploratory, Transit), .after = Encamped) |> 
+  select(Designatio, Encamped:Transit) |> 
+  summarize(.by = Designatio,
+            Encamped = sum(Encamped),
+            Exploratory = sum(Exploratory),
+            Transit = sum(Transit))
+  
+
 
 
 
@@ -190,6 +200,20 @@ kz_pa_summ_tbl2 <- kz_pa_summ_tbl |>
   mutate(behav_sum = sum(Transit + Encamped + Exploratory)) |> 
   filter(behav_sum > 0.1 & !is.na(behav_sum),
          !is.na(IUCN) & IUCN != "None")
+
+kz_pa_summ_tbl3 <- kz_pa_summ_tbl |> 
+  mutate(Designatio = ifelse(is.na(Designatio), 'Unprotected', Designatio)) |> 
+  relocate(c(Exploratory, Transit), .after = Encamped) |> 
+  select(Designatio, Encamped:Transit) |> 
+  summarize(.by = Designatio,
+            Encamped = sum(Encamped),
+            Exploratory = sum(Exploratory),
+            Transit = sum(Transit))
+
+kz_pa_summ_tbl3 |> 
+  # filter(Designatio != 'Unprotected') |> 
+  select(Encamped:Transit) |> 
+  colSums(na.rm = TRUE)
 
 
 

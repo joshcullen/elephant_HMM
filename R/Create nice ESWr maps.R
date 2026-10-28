@@ -10,6 +10,11 @@ library(rnaturalearth)
 
 ### Load data ###
 
+# Elephant tracks
+dat <- read_csv("data_processed/Regularized_tracks.csv") |> 
+  mutate(datetime = date,
+         date = as_date(datetime))
+
 # ESWr
 gl_eswr <- rast("rasters/GL_ESWr.tif")
 kz_eswr <- rast("rasters/KAZA_ESWr.tif")
@@ -76,3 +81,24 @@ ggplot() +
   coord_sf(xlim = ext(kz_eswr)[1:2],
            ylim = ext(kz_eswr)[3:4],
            expand = FALSE)
+
+
+
+
+## Plot of ESWr w/ tracks
+
+ggplot() +
+  geom_spatraster(data = kz_eswr) +
+  scale_fill_distiller("ESWr", palette = "Blues", direction = 1, na.value = "transparent") +
+  geom_sf(data = af_bds_kz, fill = "transparent", linewidth = 0.5) +
+  # geom_sf(data = kz_sanc, fill = "transparent", linetype = "dashed") +
+  geom_path(data = dat |> 
+              filter(region == 'KAZA TFCA'),
+            aes(lon, lat, group = id, color = factor(id)), linewidth = 0.25, alpha = 0.5) +
+  theme_void() +
+  theme(legend.position = "none") +
+  coord_sf(xlim = c(24.2, 25.4),
+           ylim = c(-18, -17.4),
+           expand = FALSE)
+
+# ggsave("/Users/joshcullen/Documents/Elephant Projects/Workshop/Advanced Animal Movement Modeling/advanced_animal_movement_workshop/website/images/workshop_hero_img.png", units = "in", width = 9, height = 5, dpi = 400)
