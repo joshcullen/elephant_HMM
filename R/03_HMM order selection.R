@@ -14,6 +14,8 @@ library(maptiles)
 library(tidyterra)
 library(patchwork)
 library(grid)
+library(ggspatial)
+library(RColorBrewer)
 
 # source("R/utils.R")
 
@@ -607,100 +609,122 @@ kz_ctry_nm <- data.frame(name = af_bds_kz$admin,
                          lat = c(-17.8, -17, -17.5, -18.8, -18.5))
 
 ### Get ESRI World Topography basemap
-gl_aoi <- st_bbox(c(xmin = 31, ymin = -25.5, xmax = 35, ymax = -22), crs = 4326) |> 
-  st_as_sfc()
-# gl_tiles <- get_tiles(x = gl_aoi, provider = "Esri.WorldTopoMap", zoom = 8)
-gl_tiles <- get_tiles(x = gl_aoi, provider = "Esri.WorldImagery", zoom = 8)
-
-
-kz_aoi <- st_bbox(c(xmin = 22.8, ymin = -19.1, xmax = 27, ymax = -14.9), crs = 4326) |> 
-  st_as_sfc()
-# gl_tiles <- get_tiles(x = gl_aoi, provider = "Esri.WorldTopoMap", zoom = 8)
-kz_tiles <- get_tiles(x = kz_aoi, provider = "Esri.WorldImagery", zoom = 8)
+# gl_aoi <- st_bbox(c(xmin = 31, ymin = -25.5, xmax = 35, ymax = -22), crs = 4326) |> 
+#   st_as_sfc()
+# gl_tiles <- get_tiles(x = gl_aoi, provider = "Esri.WorldImagery", zoom = 8)
+# 
+# 
+# kz_aoi <- st_bbox(c(xmin = 22.8, ymin = -19.1, xmax = 27, ymax = -14.9), crs = 4326) |> 
+#   st_as_sfc()
+# kz_tiles <- get_tiles(x = kz_aoi, provider = "Esri.WorldImagery", zoom = 8)
 
 
 
 
 ## GL
-# ggplot() +
-#   geom_sf(data = af_bds_gl, fill = "grey90") +
-#   geom_sf(data = gl_hydro, color = "lightblue3", fill = "lightblue3") +
-#   geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic",
-#             size = 6, color = "grey40") +
-#   geom_sf(data = gl_pa |> 
-#             filter(Name %in% c('Kruger','Limpopo')), fill = "transparent", linewidth = 0.75) +
-#   geom_path(dat = dat, aes(lon, lat, color = factor(id))) +
-#   # geom_point(dat = dat, aes(lon, lat, color = factor(id)), size = 0.25) +
-#   scale_color_manual(values = col.pal, guide = "none") +
-#   scale_x_continuous(breaks = 31:35) +
-#   scale_y_continuous(breaks = -25:22) +
-#   theme_bw() +
-#   labs(x = NULL, y = NULL) +
-#   theme(panel.grid = element_blank()) +
-#   coord_sf(xlim = c(31,35),
-#            ylim = c(-25.5,-22),
-#            expand = TRUE)
+gl_bbox <- st_bbox(
+  c(xmin = 31, ymin = -25.5, xmax = 35, ymax = -22),
+  crs = 4326
+) |>
+  st_as_sfc() |>
+  st_transform(3857) |>
+  st_bbox()
+
+gl_paths <- dat |>
+  filter(region == "GL TFCA") |>
+  st_as_sf(coords = c("lon", "lat"), crs = 4326) |>
+  group_by(id) |>
+  summarise(do_union = FALSE) |>
+  st_cast("LINESTRING")
 
 
 
 gl_map <- ggplot() +
-  geom_spatraster_rgb(data = gl_tiles) +
-  geom_sf(data = af_bds_gl, color = "grey90", fill = NA) +
-  # geom_sf(data = gl_hydro, color = "lightblue3", fill = "lightblue3") +
-  geom_sf(data = gl_pa, fill = NA, color = 'black', linewidth = 0.75) +
-  geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic",
-            size = 4, color = "grey90") +
-  geom_path(dat = dat |> 
-              filter(region == 'GL TFCA'), aes(lon, lat, color = factor(id))) +
-  # geom_point(dat = dat, aes(lon, lat, color = factor(id)), size = 0.25) +
-  # scale_color_manual(values = col.pal, guide = "none") +
+  ggspatial::annotation_map_tile(type = "osm", zoom = 8) +
+  # geom_spatraster_rgb(data = gl_tiles) +
+  # geom_sf(data = af_bds_gl, color = "grey90", fill = NA) +
+  geom_sf(data = gl_tfca, fill = NA, color = 'black', linewidth = 0.5) +
+  # geom_text(data = gl_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic",
+  #           size = 4, color = "black") +
+  geom_sf(data = gl_paths, aes(color = factor(id))) +
+  # geom_path(dat = dat |>
+  #             filter(region == 'GL TFCA'), aes(lon, lat, color = factor(id))) +
   scale_color_manual(values = met.brewer('Archambault', n = 7)[c(1:2,4,6:7)], guide = "none") +
   scale_x_continuous(breaks = 31:35) +
-  scale_y_continuous(breaks = -25:22) +
+  scale_y_continuous(breaks = -25:-22) +
   theme_bw() +
   labs(x = NULL, y = NULL) +
-  theme(panel.grid = element_blank()) +
-  coord_sf(xlim = c(31,35),
-           ylim = c(-25.5,-22),
-           expand = FALSE) +
+  theme(panel.grid = element_blank(),
+        plot.tag.position = "topright") +
+  coord_sf(xlim = c(gl_bbox["xmin"], gl_bbox["xmax"]),
+           ylim = c(gl_bbox["ymin"], gl_bbox["ymax"]),
+           expand = FALSE,
+           crs = 3857) +
   labs(tag = "C")
 
 
 
 
 ## KAZA
+kz_bbox <- st_bbox(
+  c(xmin = 22.8, xmax = 27, ymin = -19.1, ymax = -14.9),
+  crs = 4326
+) |>
+  st_as_sfc() |>
+  st_transform(3857) |>
+  st_bbox()
+
+kaza_paths <- dat |>
+  filter(region == "KAZA TFCA") |>
+  st_as_sf(coords = c("lon", "lat"), crs = 4326) |>
+  group_by(id) |>
+  summarise(do_union = FALSE) |>
+  st_cast("LINESTRING")
+
+kz_pal <- brewer.pal(nrow(kaza_paths), "Set1")
+kz_pal[3] <- "darkgreen"  #replace w/ darker green to distinguish from basemap
+
 kz_map <- ggplot() +
-  geom_spatraster_rgb(data = kz_tiles) +
-  geom_sf(data = af_bds_kz, color = "grey90", fill = NA) +
-  # geom_sf(data = kz_tfca, fill = NA, linewidth = 1, color = 'black') +
-  geom_sf(data = kz_pa, fill = NA, color = 'black', linewidth = 0.75) +
-  geom_text(data = kz_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic",
-            color = "grey90") +
-  geom_path(dat = dat |> 
-              filter(region == 'KAZA TFCA'), aes(lon, lat, color = factor(id))) +
+  ggspatial::annotation_map_tile(type = "osm", zoom = 8) +
+  # geom_spatraster_rgb(data = kz_tiles) +
+  # geom_sf(data = af_bds_kz, color = "grey90", fill = NA) +
+  geom_sf(data = kz_tfca, fill = NA, color = 'black', linewidth = 0.5) +
+  # geom_text(data = kz_ctry_nm, aes(x = lon, y = lat, label = name), fontface = "italic",
+  #           color = "grey90") +
+  geom_sf(data = kaza_paths, aes(color = factor(id))) +
+  # geom_path(dat = dat |>
+  #             filter(region == 'KAZA TFCA'), aes(lon, lat, color = factor(id))) +
+  scale_color_manual(values = kz_pal) +
   labs(x = NULL, y = NULL) +
   scale_x_continuous(breaks = 23:27) +
-  # scale_y_continuous(breaks = -19:-15) +
+  scale_y_continuous(breaks = -19:-15) +
   theme_bw() +
   theme(legend.position = "none") +
-  coord_sf(xlim = c(22.8, 27),
-           ylim = c(-19.1, -14.9),
-           expand = FALSE) +
+  coord_sf(xlim = c(kz_bbox["xmin"], kz_bbox["xmax"]),
+           ylim = c(kz_bbox["ymin"], kz_bbox["ymax"]),
+           expand = FALSE,
+           crs = 3857) +
   labs(tag = "B")
 
 
 ## Africa inset map
+sf_use_s2(FALSE)
+
 af_map <- ggplot() +
-  geom_sf(data = africa_bounds, color = "grey30", fill = "grey70") +
+  geom_sf(data = africa_bounds |> 
+            st_crop(xmin = -20, xmax = 50, ymin = -40, ymax = 40), color = "grey30", fill = "grey80") +
   geom_sf(data = gl_aoi, color = met.brewer('Egypt', n = 4)[1], fill = NA, linewidth = 1) +
   geom_sf(data = kz_aoi, color = met.brewer('Egypt', n = 4)[2], fill = NA, linewidth = 1) +
   theme_bw() +
   theme(panel.grid = element_blank(),
         plot.margin = margin(t = 20, r = 5.5, b = 5.5, l = 5.5, unit = "pt")) +
+  scale_x_continuous(breaks = seq(-20, 40, by = 20)) +
   coord_sf(xlim = c(-20, 50),
            ylim = c(-40, 40),
            clip = "off") +
-  annotate("text", x = -40, y = 49, label = "A", size = 6)
+  annotate("text", x = -40, y = 49, label = "A", size = 5)
+
+sf_use_s2(TRUE)
 
 
 
@@ -708,6 +732,6 @@ af_map <- ggplot() +
 composite_plot <- af_map / (kz_map | gl_map) +
   plot_layout(heights = c(1, 1.5))
 
-ggsave("figures/Fig 1.png", width = 10, height = 8, units = "in", dpi = 400)
+ggsave("figures/Fig 1.png", plot = composite_plot, width = 10, height = 8, units = "in", dpi = 400)
 
 

@@ -15,6 +15,7 @@ library(ggh4x)
 library(terra)
 library(tidyterra)
 library(patchwork)
+library(ggspatial)
 
 source("R/utils.R")
 
@@ -768,7 +769,22 @@ ggsave("figures/ndvi_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
 
 
 # Plot transition probabilities as functions of 'time-of-day'
-plot_hmm_effect(
+night_df <- data.frame(
+  region = rep(c("KAZA", "GL"), each = 4),
+  szn = rep(c("Wet", "Wet", "Dry", "Dry"), 2),
+  xmin   = c(0, 19, 0, 18, 0, 18.5, 0, 17.25),
+  xmax   = c(6, 24, 7, 24, 5, 24.0, 6.5, 24)
+)
+
+night_layer <- geom_rect(
+  data = night_df,
+  aes(xmin = xmin, xmax = xmax, ymin = -Inf, ymax = Inf),
+  fill = "grey80",
+  alpha = 0.5,
+  inherit.aes = FALSE
+)
+
+time_plot <- plot_hmm_effect(
   model = fit4,
   var = "hr", # Tell the function to map out the 24-hour cycle
   covs = list(
@@ -783,9 +799,10 @@ plot_hmm_effect(
   group = "szn",
   n_post = 100,
   state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
+  rug = FALSE
 ) +
   # scale_y_continuous(limits = c(0,1)) +
+  # gginnards::append_layers(night_layer, position = "bottom") +
   facet_grid(~ szn) +
   scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
@@ -797,7 +814,10 @@ plot_hmm_effect(
         strip.text = element_text(face = 'bold'),
         panel.grid = element_blank())
 
-ggsave("figures/time-of-day_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
+time_plot$layers <- c(night_layer, time_plot$layers)
+time_plot
+
+ggsave("figures/Fig 4.png", width = 10, height = 5, units = 'in', dpi = 400)
 
 
 # plot_hmm_effect(
@@ -1172,6 +1192,28 @@ ggplot(tmp_transit_kz3) +
 dat3_5606 <- dat3 |> 
   filter(id == 5605)
 
+sf_5606_pts <- dat3_5606 |>
+  st_as_sf(coords = c("lon", "lat"), crs = 4326)
+
+sf_5606_traj <- sf_5606_pts |>
+  summarise(do_union = FALSE) |>
+  st_cast("LINESTRING")
+
+bbox_5606 <- st_bbox(
+  c(xmin = 31.75620, xmax = 33.12534, ymin = -24.21821, ymax = -23.28),
+  crs = 4326
+) |>
+  st_as_sfc() |>
+  st_transform(3857) |>
+  st_bbox()
+
+# kz_aoi <- st_bbox(c(xmin = 22.8, ymin = -19.1, xmax = 27, ymax = -14.9), crs = 4326) |> 
+#   st_as_sfc()
+tiles_5606 <- maptiles::get_tiles(x = bbox_5606, provider = "Esri.WorldImagery", zoom = 10)
+
+za <- st_read("~/Downloads/zaf_admin_boundaries/zaf_admin0.geojson")
+
+
 ggplot(dat3_5606) +
   # geom_spatraster(data = gl_eswr) +
   # scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
@@ -1200,14 +1242,18 @@ ggplot(dat3_5606) +
   coord_sf(xlim = range(dat3_5606$lon),
            ylim = range(dat3_5606$lat))
 
-ggplot(dat3_5606) +
-  geom_sf(data = af_bds_gl) +
-  geom_sf(data = gl_pa, color = 'black', linewidth = 1) +
-  geom_sf(data = gl_hydro, color = "lightblue", fill = "lightblue") +
-  # geom_spatraster(data = gl_eswr) +
-  # scale_fill_distiller("ESWr", palette = "Blues", direction = 1) +
-  geom_path(aes(lon, lat, group = id), size = 0.25, alpha = 0.6) +
-  geom_point(aes(lon, lat, color = factor(states)), size = 0.25, alpha = 0.6) +
+ggplot() +
+  # geom_sf(data = af_bds_gl) +
+  # geom_sf(data = gl_pa, color = 'black', linewidth = 1) +
+  # geom_sf(data = gl_hydro, color = "lightblue", fill = "lightblue") +
+  # annotation_map_tile(type = "osm", zoom = 10) +
+  geom_spatraster_rgb(data = tiles_5606) +
+  geom_sf(data = za, color = 'grey70', linewidth = 0.75, fill = NA) +
+  geom_sf(data = gl_tfca, color = 'white', linewidth = 0.5, fill = NA) +
+  # geom_path(aes(lon, lat, group = id), linewidth = 0.25, alpha = 0.6) +
+  # geom_point(aes(lon, lat, color = factor(states)), size = 0.25, alpha = 0.6) +
+  geom_sf(data = sf_5606_traj, linewidth = 0.25, alpha = 0.6) +
+  geom_sf(data = sf_5606_pts, aes(color = factor(states)), size = 0.25, alpha = 0.6) +
   scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)],
                      labels = c('Encamped','Exploratory','Transit')) +
   labs(x = NULL, y = NULL) +
@@ -1215,11 +1261,17 @@ ggplot(dat3_5606) +
   scale_y_continuous(breaks = c(-24, -23.5)) +
   theme_bw(base_size = 14) +
   theme(legend.position = "top") +
+  annotation_scale(line_width = 2, height = unit(0.25, "cm"), text_cex = 0.9, text_face = "bold",
+                   location = "br", width_hint = 0.25, style = "ticks"#,
+                   # text_col = "grey90", line_col = "grey90"
+                   ) +
   guides(color = guide_legend(override.aes = list(size = 3))) +
-  coord_sf(xlim = range(dat3_5606$lon),
-           ylim = range(dat3_5606$lat))
+  coord_sf(xlim = c(bbox_5606["xmin"], bbox_5606["xmax"]),
+           ylim = c(bbox_5606["ymin"], bbox_5606["ymax"]),
+           # expand = FALSE,
+           crs = 3857)
 
-ggsave("figures/focal annotated track.png", width = 10, height = 8, units = "in", dpi = 400)
+ggsave("figures/Fig 3.png", width = 10, height = 8, units = "in", dpi = 400)
 
 
 ###############################
