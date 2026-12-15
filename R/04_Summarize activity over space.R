@@ -7,6 +7,7 @@ library(exactextractr)
 library(rnaturalearth)
 library(MetBrewer)
 library(wesanderson)
+library(janitor)
 
 source("R/utils.R")
 
@@ -34,7 +35,7 @@ af_bds_kz <- africa_bounds |>
 # Park boundaries
 # gl_fence <- st_read("data_raw/spatial_layers/GL_TFCA/Barriers/GLTFCA_Fence/gltp_lnpCommunityBarrierFenceLine.shp")
 gl_tfca <- st_read("data_raw/spatial_layers/GL_TFCA/PAandTFCABoundaries/gltfca_boundary.shp")
-gl_pa <- st_read("data_raw/spatial_layers/GL_TFCA/PAandTFCABoundaries/gltfca_protectedAreasDetailed.shp")
+gl_pa <- st_read("data_raw/spatial_layers/GL_TFCA/PAandTFCABoundaries/gltfca_protectedAreasDetailed_fixed.fgb")
 
 kz_tfca <- st_read("data_raw/spatial_layers/KAZA_TFCA/PA & TFCA Boundaries/kaza_tfcaBoundary.shp")
 kz_pa <- st_read("data_raw/spatial_layers/KAZA_TFCA/PA & TFCA Boundaries/kaza_protectedAreasDetailed.shp")
@@ -154,24 +155,39 @@ gl_dat_sf <- gl_dat |>
 gl_pa_summ <- gl_dat_sf |> 
   st_join(st_make_valid(gl_pa), join = st_within)
 
-gl_pa_summ_tbl <- gl_pa_summ |> 
+# Park-level stats
+gl_pa_summ |> 
   st_drop_geometry() |> 
   summarize(.by = c(Name, Designatio, IUCN, Country, state_est),
             n = n()) |> 
-  mutate(perc = (n / sum(n)) * 100,
-         perc = round(perc, 2)) |> 
+  mutate(perc = (n / sum(n)) * 100) |> 
   select(-n) |> 
   pivot_wider(names_from = state_est, values_from = perc) |> 
-  arrange(Designatio, Name)
-
-gl_pa_summ_tbl2 <- gl_pa_summ_tbl |> 
-  mutate(Designatio = ifelse(is.na(Designatio), 'Unprotected', Designatio)) |> 
+  arrange(Designatio, Name) |> 
+  rename(Unclassified = `NA`) |> 
+  mutate(Designatio = ifelse(is.na(Designatio), 'Unprotected', Designatio),
+         Designatio = factor(Designatio, levels = c("National Park", "Conservancy", "Unprotected"))) |> 
   relocate(c(Exploratory, Transit), .after = Encamped) |> 
-  select(Designatio, Encamped:Transit) |> 
-  summarize(.by = Designatio,
-            Encamped = sum(Encamped),
-            Exploratory = sum(Exploratory),
-            Transit = sum(Transit))
+  arrange(Designatio, Name) |> 
+  adorn_totals(c("row", "col")) |> 
+  mutate(across(where(is.numeric), \(x) round(x, 2)))
+
+
+# Designation-level stats
+gl_pa_summ |> 
+  st_drop_geometry() |> 
+  summarize(.by = c(Designatio, state_est),
+            n = n()) |> 
+  mutate(perc = (n / sum(n)) * 100) |> 
+  select(-n) |> 
+  pivot_wider(names_from = state_est, values_from = perc) |> 
+  rename(Unclassified = `NA`) |> 
+  mutate(Designatio = ifelse(is.na(Designatio), 'Unprotected', Designatio),
+         Designatio = factor(Designatio, levels = c("National Park", "Conservancy", "Unprotected"))) |> 
+  relocate(c(Exploratory, Transit), .after = Encamped) |> 
+  arrange(Designatio) |> 
+  adorn_totals(c("row", "col")) |> 
+  mutate(across(where(is.numeric), \(x) round(x, 2)))
   
 
 

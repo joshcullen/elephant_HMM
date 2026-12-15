@@ -802,7 +802,6 @@ time_plot <- plot_hmm_effect(
   rug = FALSE
 ) +
   # scale_y_continuous(limits = c(0,1)) +
-  # gginnards::append_layers(night_layer, position = "bottom") +
   facet_grid(~ szn) +
   scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
   scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
