@@ -199,16 +199,45 @@ kz_dat_sf <- kz_dat |>
 kz_pa_summ <- kz_dat_sf |> 
   st_join(st_make_valid(kz_pa), join = st_within)
 
-kz_pa_summ_tbl <- kz_pa_summ |> 
+# Park-level stats
+kz_pa_summ |> 
   st_drop_geometry() |> 
+  mutate(Designatio = case_when(str_detect(Designatio, "Forest Reserve") ~ "Forest Reserve",
+                                TRUE ~ Designatio)) |> 
   summarize(.by = c(Name, Designatio, IUCN, Country, state_est),
             n = n()) |> 
-  mutate(perc = (n / sum(n)) * 100,
-         perc = round(perc, 2)) |> 
+  mutate(perc = (n / sum(n)) * 100) |> 
   select(-n) |> 
+  mutate(Designatio = ifelse(is.na(Designatio), 'Unprotected', Designatio)) |> 
   pivot_wider(names_from = state_est, values_from = perc) |> 
-  arrange(Designatio, Name)
-#52 total areas; let's try trimming this to the main areas for now
+  select(-Country) |> 
+  rename(Unclassified = `NA`) |>
+  relocate(c(Exploratory, Transit), .after = Encamped) |> 
+  arrange(Designatio, Name) |> 
+  adorn_totals(c("row", "col")) |> 
+  mutate(across(where(is.numeric), \(x) round(x, 2))) |> 
+  clipr::write_clip()  #to copy table to clipboard (for adding to manuscript)
+#52 total areas
+
+
+# Designation-level stats
+kz_pa_summ |> 
+  st_drop_geometry() |> 
+  mutate(Designatio = case_when(str_detect(Designatio, "Forest Reserve") ~ "Forest Reserve",
+                                TRUE ~ Designatio)) |> 
+  summarize(.by = c(Designatio, state_est),
+            n = n()) |> 
+  mutate(perc = (n / sum(n)) * 100) |> 
+  select(-n) |> 
+  mutate(Designatio = ifelse(is.na(Designatio), 'Unprotected', Designatio)) |> 
+  pivot_wider(names_from = state_est, values_from = perc) |> 
+  rename(Unclassified = `NA`,
+         `Land Tenure` = Designatio) |>
+  relocate(c(Exploratory, Transit), .after = Encamped) |> 
+  arrange(`Land Tenure`) |> 
+  adorn_totals(c("row", "col")) |> 
+  mutate(across(where(is.numeric), \(x) round(x, 2))) |> 
+  clipr::write_clip()  #to copy table to clipboard (for adding to manuscript)
 
 
 kz_pa_summ_tbl2 <- kz_pa_summ_tbl |> 
