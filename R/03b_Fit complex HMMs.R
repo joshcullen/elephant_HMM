@@ -883,14 +883,17 @@ obs_theme <- list(
 # Visualize the effect of temperature
 obs_covs <- list(
   region = c("GL TFCA", "KAZA TFCA"),
-  dist2water = covar_means$dist2water,
   szn = "Dry",
+  # Placeholders since model needs these covar names included to make prediction
+  dist2water = covar_means$dist2water,
   ndvi = covar_means$ndvi,
-  hfi = covar_means$hfi
+  hfi = covar_means$hfi,
+  cos_hr = 0,
+  sin_hr = 0
 )
 
 set.seed(2026)
-temp_step_p <- plot_obs_marginals(
+temp_step_res <- plot_obs_marginals(
   hmm_model = fit4,
   data = dat2,
   var = "temperature",
@@ -900,11 +903,53 @@ temp_step_p <- plot_obs_marginals(
   covs = obs_covs,
   n_grid = 100,
   n_post = 500,
-  avg_diel = TRUE,
-  diel_hours = 0:23
-) +
+  avg_diel = FALSE,
+  output = "all"
+)
+  
+temp_step_res$plot +
   labs(x = "Temperature (°C)", y = "Est. mean step length") +
   obs_theme
+
+## Calc % change in mean SL for Transit per region
+# Posterior mean and 95% CI of the change from min to max temperature
+change_draws <- temp_step_res$draws |>
+  group_by(region, state) |>
+  filter(temperature == min(temperature) | temperature == max(temperature)) |>
+  mutate(bound = if_else(temperature == min(temperature), "start", "end")) |>
+  ungroup() |>
+  pivot_wider(
+    id_cols = c(region, state, draw),
+    names_from = bound,
+    values_from = value
+  ) |>
+  mutate(
+    pct_change = (end - start) / start * 100
+  ) |>
+  group_by(region, state) |>
+  summarise(
+    pct_mean  = mean(pct_change),
+    pct_lower = quantile(pct_change, 0.025, names = FALSE),
+    pct_upper = quantile(pct_change, 0.975, names = FALSE),
+    .groups = "drop"
+  )
+
+# Attach temperature bounds and MLE point estimates from $summary
+change_mle <- temp_step_res$summary |>
+  group_by(region, state) |>
+  summarise(
+    temp_min  = min(temperature),
+    temp_max  = max(temperature),
+    est_start = estimate[which.min(temperature)],
+    est_end   = estimate[which.max(temperature)],
+    pct_mle   = (est_end - est_start) / est_start * 100,
+    .groups = "drop"
+  )
+
+temp_change_summary <- left_join(change_mle, change_draws, by = c("region", "state"))
+temp_change_summary
+
+
 
 set.seed(2026)
 temp_angle_p <- plot_obs_marginals(
@@ -1184,6 +1229,65 @@ ggplot() +
            crs = 3857)
 
 ggsave("figures/Fig 3.png", width = 10, height = 8, units = "in", dpi = 400)
+
+
+
+
+
+#################################
+### Calculate activity budget ###
+#################################
+
+state_names <- c("Encamped", "Exploratory", "Transit")
+
+# Extract forward-backward state probabilities (rows = observations, cols = states)
+# sp <- fit4$state_probs()
+colnames(state_probs) <- state_names
+
+dat_sp <- bind_cols(dat2, as_tibble(state_probs))
+
+
+# Individual-level realized activity budget (recommended for reporting: mean ± SD across animals)
+budget_by_id <- dat_sp |>
+  group_by(id, region, szn) |>
+  summarise(
+    n_obs = n(),
+    across(all_of(state_names), ~ mean(.x, na.rm = TRUE)),
+    .groups = "drop"
+  ) |> 
+  arrange(region, id, szn) |> 
+  mutate(across(Encamped:Transit, ~ sprintf("%.1f%%", .x * 100)))
+
+budget_by_id |> 
+  clipr::write_clip()
+
+
+budget_table <- dat_sp |>
+  group_by(region, szn, id) |>
+  summarise(
+    n_obs = n(),
+    across(all_of(state_names), ~ mean(.x, na.rm = TRUE)),
+    .groups = "drop"
+  ) |>
+  pivot_longer(all_of(state_names), names_to = "state", values_to = "prop") |>
+  group_by(region, szn, state) |>
+  summarise(
+    n_ids   = n(),
+    n_fixes = sum(n_obs),
+    mean_pct = mean(prop) * 100,
+    sd_pct   = sd(prop) * 100,
+    formatted = sprintf("%.1f%% ± %.1f%%", mean_pct, sd_pct),
+    .groups = "drop"
+  ) |>
+  pivot_wider(
+    id_cols = c(region, szn, n_ids, n_fixes),
+    names_from = state,
+    values_from = formatted
+  )
+
+budget_table |> 
+  clipr::write_clip()
+
 
 
 ###############################
