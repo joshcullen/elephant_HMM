@@ -500,7 +500,7 @@ combined_cov_curves <- bind_rows(
 ) |> 
   mutate(State = factor(State, levels = c('Encamped','Exploratory','Transit','Total Mixture')))
 
-# 3. Plot!
+# Plot state-dependent distributions
 ggplot() +
   # Background raw data histograms (Ensure tracking_long has the 'region' column!)
   geom_histogram(data = dat2 |> 
@@ -558,15 +558,63 @@ ggplot() +
   )
 
 
-ggsave("figures/State-dependent distribs.png", width = 10, height = 8, units = "in", dpi = 400)
+ggsave("figures/Fig 2.png", width = 10, height = 8, units = "in", dpi = 400)
 
 
 
 
 
+### Define common palette and layers across plots ###
+
+pal <- wesanderson::wes_palette("Zissou1", n = 5)[c(1, 3, 5)]
+
+common_layers <- list(
+  scale_color_manual(values = pal),
+  scale_fill_manual(values = pal),
+  theme_bw(base_size = 12),
+  theme(
+    strip.background = element_blank(),
+    strip.text = element_text(face = "bold"),
+    panel.grid = element_blank()
+  )
+)
 
 
-# Plot transition probabilities as functions of 'Dist2Water'
+
+
+### Plot marginal effects for covariates ###
+
+## Dist2water
+# Panel A: 24-hour averaged stationary probabilities by season
+set.seed(2026)
+dist2water_p <- plot_hmm_effect(
+  fit4,
+  var = "dist2water",
+  covs = list(
+    region = "KAZA TFCA",
+    temperature = covar_means$temperature,
+    szn = c("Dry", "Wet"),
+    ndvi = covar_means$ndvi,
+    hfi = covar_means$hfi
+  ),
+  what = "delta",
+  group = NULL,
+  n_grid = 100,
+  n_post = 500,
+  state_names = c("Encamped", "Exploratory", "Transit"),
+  rug = TRUE,
+  clip_range = TRUE,
+  clip_by = c("region", "szn"),
+  avg_diel = TRUE,
+  diel_hours = 0:23
+) +
+  facet_grid(~ szn) +
+  labs(x = "Distance to water (km)", y = "Stationary state probability") +
+  common_layers
+
+
+# Panel B: Specific hours by season
+set.seed(2026)
 dist2water_hr_p <- plot_hmm_effect(
   fit4,
   var = "dist2water",
@@ -577,193 +625,112 @@ dist2water_hr_p <- plot_hmm_effect(
     ndvi = covar_means$ndvi,
     hfi = covar_means$hfi,
     hour = c(2, 8, 14, 20)
-    # cos_hr = 0, #avg time (set to -1 for noon, 1 for midnight)
-    # sin_hr = 0  #avg time
   ),
   what = "delta",
-  group = "szn",
-  n_post = 100,
+  group = NULL,
+  n_grid = 200,
+  n_post = 500,
   state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
+  rug = TRUE,
+  clip_range = TRUE,
+  clip_by = c("region", "szn"),
+  avg_diel = FALSE
 ) +
-  scale_y_continuous(limits = c(0,1)) +
   facet_grid(szn ~ hour, labeller = labeller(.cols = label_both)) +
-  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  # scale_color_manual(values = met.brewer("Egypt", n = 3)) +
-  # scale_fill_manual(values = met.brewer("Egypt", n = 3)) +
-  # scale_color_brewer(palette = "Dark2") +
-  # scale_fill_brewer(palette = "Dark2") +
-  labs(x = "Dist to water (km)",
-       y = "Stationary state probability"#,
-       # title = "Region = KAZA; temp = 25°C, ndvi = 1; hfi = 0"
-       ) +
-  theme_bw(base_size = 12) +
-  theme(strip.background = element_blank(),
-        strip.text = element_text(face = 'bold'),
-        panel.grid = element_blank())
+  labs(x = "Distance to water (km)", y = "Stationary state probability") +
+  common_layers
 
 
-dist2water_p <- plot_hmm_effect(
-  fit4,
-  var = "dist2water",
-  covs = list(
-    region = "KAZA TFCA",
-    temperature = covar_means$temperature,
-    szn = c("Dry", "Wet"),
-    ndvi = covar_means$ndvi,
-    hfi = covar_means$hfi,
-    # hour = c(2, 8, 14, 20)
-    cos_hr = 0, #avg time (set to -1 for noon, 1 for midnight)
-    sin_hr = 0  #avg time
-  ),
-  what = "delta",
-  group = "szn",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_y_continuous(limits = c(0,1)) +
-  facet_grid(~ szn) +
-  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  labs(x = "Dist to water (km)",
-       y = "Stationary state probability"
-  ) +
-  theme_bw(base_size = 12) +
-  theme(strip.background = element_blank(),
-        strip.text = element_text(face = 'bold'),
-        panel.grid = element_blank())
+## Create composite
+# Define common max x-axis value per season
+max_x <- max(dist2water_p$data$dist2water, dist2water_hr_p$data$dist2water, na.rm = TRUE)
 
-# Create composite
-dist2water_p + dist2water_hr_p +
+(dist2water_p + dist2water_hr_p) +
   plot_layout(nrow = 2, guides = "collect") +
-  plot_annotation(tag_levels = 'A') &
+  plot_annotation(tag_levels = "A") &
+  coord_cartesian(xlim = c(0, max_x), ylim = c(0, 1)) &
   theme(legend.position = "right")
 
-ggsave("figures/dist2water_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
+ggsave("figures/Fig 5.png", width = 10, height = 8, units = 'in', dpi = 400)
 
 
-# plot_hmm_effect(
-#   fit4,
-#   var = "dist2water",
-#   covs = list(
-#     region = "KAZA TFCA",
-#     temperature = covar_means$temperature,
-#     szn = c("Dry", "Wet"),
-#     ndvi = covar_means$ndvi,
-#     hfi = covar_means$hfi,
-#     cos_hr = 0, #avg time (set to -1 for noon, 1 for midnight)
-#     sin_hr = 0  #avg time
-#   ),
-#   what = "tpm",
-#   group = "szn",
-#   n_post = 100,
-#   state_names = c("Encamped", "Exploratory", "Transit")
-# ) +
-#   scale_color_brewer(palette = "Dark2") +
-#   scale_fill_brewer(palette = "Dark2") +
-#   labs(x = "Dist to water (km)",
-#        y = "Transition probability") +
-#   theme_bw(base_size = 16)
+
 
 
 
 
 
 # Plot transition probabilities as functions of 'NDVI'
-ndvi_hr_p <- plot_hmm_effect(
-  fit4,
-  var = "ndvi",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = covar_means$dist2water,
-    szn = c("Dry", "Wet"),
-    temperature = covar_means$temperature,
-    hfi = covar_means$hfi,
-    hour = c(2, 8, 14, 20)
-    # cos_hr = 0,
-    # sin_hr = 0
-  ),
-  what = "delta",
-  group = "szn",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_y_continuous(limits = c(0,1)) +
-  facet_grid(szn ~ hour, labeller = labeller(.cols = label_both)) +
-  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  labs(x = "NDVI",
-       y = "Stationary state probability") +
-  theme_bw(base_size = 12) +
-  theme(strip.background = element_blank(),
-        strip.text = element_text(face = 'bold'),
-        panel.grid = element_blank())
-
-
+# Panel A: 24-hour averaged stationary probabilities by season
+set.seed(2026)
 ndvi_p <- plot_hmm_effect(
   fit4,
   var = "ndvi",
   covs = list(
     region = "KAZA TFCA",
-    dist2water = covar_means$dist2water,
-    szn = c("Dry", "Wet"),
     temperature = covar_means$temperature,
-    hfi = covar_means$hfi,
-    cos_hr = 0,
-    sin_hr = 0
+    szn = c("Dry", "Wet"),
+    dist2water = covar_means$dist2water,
+    hfi = covar_means$hfi
   ),
   what = "delta",
-  group = "szn",
-  n_post = 100,
+  group = NULL,
+  n_grid = 100,
+  n_post = 500,
   state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
+  rug = TRUE,
+  clip_range = TRUE,
+  clip_by = c("region", "szn"),
+  avg_diel = TRUE,
+  diel_hours = 0:23
 ) +
-  scale_y_continuous(limits = c(0,1)) +
   facet_grid(~ szn) +
-  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  labs(x = "NDVI",
-       y = "Stationary state probability"
-  ) +
-  theme_bw(base_size = 12) +
-  theme(strip.background = element_blank(),
-        strip.text = element_text(face = 'bold'),
-        panel.grid = element_blank())
+  labs(x = "NDVI", y = "Stationary state probability") +
+  common_layers
 
-# Create composite
-ndvi_p + ndvi_hr_p +
+
+# Panel B: Specific hours by season
+set.seed(2026)
+ndvi_hr_p <- plot_hmm_effect(
+  fit4,
+  var = "ndvi",
+  covs = list(
+    region = "KAZA TFCA",
+    temperature = covar_means$temperature,
+    szn = c("Dry", "Wet"),
+    dist2water = covar_means$dist2water,
+    hfi = covar_means$hfi,
+    hour = c(2, 8, 14, 20)
+  ),
+  what = "delta",
+  group = NULL,
+  n_grid = 200,
+  n_post = 500,
+  state_names = c("Encamped", "Exploratory", "Transit"),
+  rug = TRUE,
+  clip_range = TRUE,
+  clip_by = c("region", "szn"),
+  avg_diel = FALSE
+) +
+  facet_grid(szn ~ hour, labeller = labeller(.cols = label_both)) +
+  labs(x = "NDVI", y = "Stationary state probability") +
+  common_layers
+
+
+## Create composite
+# Define common min x-axis value per season
+min_x <- min(ndvi_p$data$ndvi, ndvi_hr_p$data$ndvi, na.rm = TRUE)
+
+(ndvi_p + ndvi_hr_p) +
   plot_layout(nrow = 2, guides = "collect") +
-  plot_annotation(tag_levels = 'A') &
+  plot_annotation(tag_levels = "A") &
+  coord_cartesian(xlim = c(min_x, 1), ylim = c(0, 1)) &
   theme(legend.position = "right")
 
-ggsave("figures/ndvi_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
+ggsave("figures/Fig 7.png", width = 10, height = 8, units = 'in', dpi = 400)
 
 
-# plot_hmm_effect(
-#   fit4,
-#   var = "ndvi",
-#   covs = list(
-#     region = "KAZA TFCA",
-#     temperature = covar_means$temperature,
-#     szn = c("Dry", "Wet"),
-#     dist2water = covar_means$dist2water,
-#     hfi = covar_means$hfi,
-#     cos_hr = 0, #avg time (set to -1 for noon, 1 for midnight)
-#     sin_hr = 0  #avg time
-#   ),
-#   what = "tpm",
-#   group = "szn",
-#   n_post = 100,
-#   state_names = c("Encamped", "Exploratory", "Transit")
-# ) +
-#   scale_color_brewer(palette = "Dark2") +
-#   scale_fill_brewer(palette = "Dark2") +
-#   labs(x = "NDVI",
-#        y = "Transition probability") +
-#   theme_bw(base_size = 16)
+
 
 
 
@@ -785,33 +752,30 @@ night_layer <- geom_rect(
 )
 
 time_plot <- plot_hmm_effect(
-  model = fit4,
-  var = "hr", # Tell the function to map out the 24-hour cycle
+  fit4,
+  var = "hr",
   covs = list(
     region = "KAZA TFCA",
-    dist2water = covar_means$dist2water,
     temperature = covar_means$temperature,
     szn = c("Dry", "Wet"),
     ndvi = covar_means$ndvi,
+    dist2water = covar_means$dist2water,
     hfi = covar_means$hfi
   ),
   what = "delta",
-  group = "szn",
-  n_post = 100,
+  group = NULL,
+  n_grid = 100,
+  n_post = 500,
   state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = FALSE
+  rug = TRUE,
+  clip_range = TRUE,
+  clip_by = c("region", "szn"),
+  avg_diel = FALSE
 ) +
-  # scale_y_continuous(limits = c(0,1)) +
   facet_grid(~ szn) +
-  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_x_continuous(breaks = seq(0, 24, by = 4)) + # Optional: clean up the time axis
-  labs(x = "Time of Day (Hour)",
-       y = "Stationary state probability") +
-  theme_bw(base_size = 12) +
-  theme(strip.background = element_blank(),
-        strip.text = element_text(face = 'bold'),
-        panel.grid = element_blank())
+  scale_x_continuous(breaks = seq(0, 24, by = 4)) +
+  labs(x = "Time of Day (Hour)", y = "Stationary state probability") +
+  common_layers
 
 time_plot$layers <- c(night_layer, time_plot$layers)
 time_plot
@@ -819,258 +783,207 @@ time_plot
 ggsave("figures/Fig 4.png", width = 10, height = 5, units = 'in', dpi = 400)
 
 
-# plot_hmm_effect(
-#   model = fit4,
-#   var = "hr", # Tell the function to map out the 24-hour cycle
-#   covs = list(
-#     region = "KAZA TFCA",
-#     dist2water = covar_means$dist2water,
-#     temperature = covar_means$temperature,
-#     szn = c("Dry", "Wet"),
-#     ndvi = covar_means$ndvi,
-#     hfi = covar_means$hfi
-#   ),
-#   what = "tpm",
-#   group = "szn",
-#   n_post = 100,
-#   state_names = c("Encamped", "Exploratory", "Transit"),
-#   rug = TRUE
-# ) +
-#   scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-#   scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-#   scale_x_continuous(breaks = seq(0, 24, by = 4)) + # Optional: clean up the time axis
-#   labs(x = "Time of Day (Hour)",
-#        y = "Stationary state probability",
-#        title = "Daily Activity Budget") +
-#   theme_bw(base_size = 14)
+
 
 
 
 
 # Plot transition probabilities as functions of 'HFI'
-hfi_hr_p <- plot_hmm_effect(
-  fit4,
-  var = "hfi",
-  covs = list(
-    region = "KAZA TFCA",
-    dist2water = covar_means$dist2water,
-    szn = c("Dry", "Wet"),
-    temperature = covar_means$temperature,
-    ndvi = covar_means$ndvi,
-    hour = c(2, 8, 14, 20)
-    # cos_hr = 0,
-    # sin_hr = 0
-  ),
-  what = "delta",
-  group = "szn",
-  n_post = 100,
-  state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
-) +
-  scale_y_continuous(limits = c(0,1)) +
-  facet_grid(szn ~ hour, labeller = labeller(.cols = label_both)) +
-  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  labs(x = "HFI",
-       y = "Stationary state probability") +
-  theme_bw(base_size = 12) +
-  theme(strip.background = element_blank(),
-        strip.text = element_text(face = 'bold'),
-        panel.grid = element_blank())
-
-
+# Panel A: 24-hour averaged stationary probabilities by season
+set.seed(2026)
 hfi_p <- plot_hmm_effect(
   fit4,
   var = "hfi",
   covs = list(
     region = "KAZA TFCA",
-    dist2water = covar_means$dist2water,
-    szn = c("Dry", "Wet"),
     temperature = covar_means$temperature,
+    szn = c("Dry", "Wet"),
     ndvi = covar_means$ndvi,
-    cos_hr = 0,
-    sin_hr = 0
+    dist2water = covar_means$dist2water
   ),
   what = "delta",
-  group = "szn",
-  n_post = 100,
+  group = NULL,
+  n_grid = 100,
+  n_post = 500,
   state_names = c("Encamped", "Exploratory", "Transit"),
-  rug = TRUE
+  rug = TRUE,
+  clip_range = TRUE,
+  clip_by = c("region", "szn"),
+  avg_diel = TRUE,
+  diel_hours = 0:23
 ) +
-  scale_y_continuous(limits = c(0,1)) +
   facet_grid(~ szn) +
-  scale_color_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_fill_manual(values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  labs(x = "HFI",
-       y = "Stationary state probability") +
-  theme_bw(base_size = 12) +
-  theme(strip.background = element_blank(),
-        strip.text = element_text(face = 'bold'),
-        panel.grid = element_blank())
+  labs(x = "HFI", y = "Stationary state probability") +
+  common_layers
 
-# Create composite
-hfi_p + hfi_hr_p +
+
+# Panel B: Specific hours by season
+set.seed(2026)
+hfi_hr_p <- plot_hmm_effect(
+  fit4,
+  var = "hfi",
+  covs = list(
+    region = "KAZA TFCA",
+    temperature = covar_means$temperature,
+    szn = c("Dry", "Wet"),
+    ndvi = covar_means$ndvi,
+    dist2water = covar_means$dist2water,
+    hour = c(2, 8, 14, 20)
+  ),
+  what = "delta",
+  group = NULL,
+  n_grid = 200,
+  n_post = 500,
+  state_names = c("Encamped", "Exploratory", "Transit"),
+  rug = TRUE,
+  clip_range = TRUE,
+  clip_by = c("region", "szn"),
+  avg_diel = FALSE
+) +
+  facet_grid(szn ~ hour, labeller = labeller(.cols = label_both)) +
+  labs(x = "HFI", y = "Stationary state probability") +
+  common_layers
+
+
+## Create composite
+# Define common max x-axis value per season
+max_x <- max(hfi_p$data$hfi, hfi_hr_p$data$hfi, na.rm = TRUE)
+
+(hfi_p + hfi_hr_p) +
   plot_layout(nrow = 2, guides = "collect") +
-  plot_annotation(tag_levels = 'A') &
+  plot_annotation(tag_levels = "A") &
+  coord_cartesian(xlim = c(0, max_x), ylim = c(0, 1)) &
   theme(legend.position = "right")
 
-ggsave("figures/hfi_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
 
-
-# plot_hmm_effect(
-#   fit4,
-#   var = "hfi",
-#   covs = list(
-#     region = "KAZA TFCA",
-#     dist2water = covar_means$dist2water,
-#     szn = c("Dry", "Wet"),
-#     temperature = covar_means$temperature,
-#     ndvi = covar_means$ndvi,
-#     cos_hr = 0,
-#     sin_hr = 0
-#   ),
-#   what = "tpm",
-#   group = "szn",
-#   n_post = 100,
-#   state_names = c("Encamped", "Exploratory", "Transit")
-# ) +
-#   scale_color_brewer(palette = "Dark2") +
-#   scale_fill_brewer(palette = "Dark2") +
-#   labs(x = "HFI",
-#        y = "Transition probability") +
-#   theme_bw(base_size = 16)
+ggsave("figures/Fig 6.png", width = 10, height = 8, units = 'in', dpi = 400)
 
 
 
 
 
-# Run the function to visualize the effect of temperature
+
+### Define common palette and layers across plots ###
+
+obs_theme <- list(
+  scale_color_manual("State", values = pal),
+  scale_fill_manual("State", values = pal),
+  theme_bw(base_size = 12),
+  theme(
+    strip.background = element_blank(),
+    strip.text = element_text(face = "bold"),
+    panel.grid = element_blank()
+  )
+)
+
+
+
+### Generate marginal effects for obs covars ###
+
+# Visualize the effect of temperature
+obs_covs <- list(
+  region = c("GL TFCA", "KAZA TFCA"),
+  dist2water = covar_means$dist2water,
+  szn = "Dry",
+  ndvi = covar_means$ndvi,
+  hfi = covar_means$hfi
+)
+
+set.seed(2026)
 temp_step_p <- plot_obs_marginals(
-  hmm_model = fit4, 
-  data = dat2, 
-  var = "temperature",       # The variable mapping to the X-axis
-  target_par = "step.mean",  # The observation parameter to extract
-  group = "region",          # What to facet by
-  state_names = c("Encamped", "Exploratory", "Transit"), # Optional naming
-  covs = list(
-    region = c("GL TFCA", "KAZA TFCA"), # Pass both regions so cross_join creates panels for them
-    dist2water = covar_means$dist2water,
-    szn = "Dry",
-    ndvi = covar_means$ndvi,
-    hfi = covar_means$hfi,
-    cos_hr = 0,
-    sin_hr = 0
-  )
+  hmm_model = fit4,
+  data = dat2,
+  var = "temperature",
+  target_par = "step.mean",
+  group = "region",
+  state_names = c("Encamped", "Exploratory", "Transit"),
+  covs = obs_covs,
+  n_grid = 100,
+  n_post = 500,
+  avg_diel = TRUE,
+  diel_hours = 0:23
 ) +
-  scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_fill_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  labs(x = "Temperature (°C)",
-       y = "Est. mean step length") +
-  theme_bw(base_size = 12) +
-  theme(strip.background = element_blank(),
-        strip.text = element_text(face = 'bold'),
-        panel.grid = element_blank())
+  labs(x = "Temperature (°C)", y = "Est. mean step length") +
+  obs_theme
 
-
+set.seed(2026)
 temp_angle_p <- plot_obs_marginals(
-  hmm_model = fit4, 
-  data = dat2, 
-  var = "temperature",       # The variable mapping to the X-axis
-  target_par = "angle.rho",  # The observation parameter to extract
-  group = "region",          # What to facet by
-  state_names = c("Encamped", "Exploratory", "Transit"), # Optional naming
-  covs = list(
-    region = c("GL TFCA", "KAZA TFCA"), # Pass both regions so cross_join creates panels for them
-    dist2water = covar_means$dist2water,
-    szn = "Dry",
-    ndvi = covar_means$ndvi,
-    hfi = covar_means$hfi,
-    cos_hr = 0,
-    sin_hr = 0
-  )
+  hmm_model = fit4,
+  data = dat2,
+  var = "temperature",
+  target_par = "angle.rho",
+  group = "region",
+  state_names = c("Encamped", "Exploratory", "Transit"),
+  covs = obs_covs,
+  n_grid = 100,
+  n_post = 500,
+  avg_diel = TRUE,
+  diel_hours = 0:23
 ) +
-  scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_fill_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  labs(x = "Temperature (°C)",
-       y = "Est. conc. turning angle") +
-  theme_bw(base_size = 12) +
-  theme(strip.background = element_blank(),
-        strip.text = element_text(face = 'bold'),
-        panel.grid = element_blank())
+  labs(x = "Temperature (°C)", y = "Est. conc. turning angle") +
+  obs_theme
+
 
 # Create composite
 temp_step_p + temp_angle_p +
   plot_layout(nrow = 2, guides = "collect") +
-  plot_annotation(tag_levels = 'A') &
+  plot_annotation(tag_levels = "A") &
   theme(legend.position = "right")
 
-ggsave("figures/temp_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
+ggsave("figures/Fig 8.png", width = 10, height = 8, units = 'in', dpi = 400)
 
 
 
 
 
-# Run the function to visualize the effect of region
+# Visualize the effect of region
+obs_covs <- list(
+  dist2water = covar_means$dist2water,
+  szn = "Dry",
+  ndvi = covar_means$ndvi,
+  hfi = covar_means$hfi,
+  temperature = covar_means$temperature
+)
+
+
+set.seed(2026)
 reg_step_p <- plot_obs_marginals(
-  hmm_model = fit4, 
-  data = dat2, 
-  var = "region",       # The variable mapping to the X-axis
-  target_par = "step.mean",  # The observation parameter to extract
-  # group = "region",          # What to facet by
-  state_names = c("Encamped", "Exploratory", "Transit"), # Optional naming
-  covs = list(
-    dist2water = covar_means$dist2water,
-    szn = "Dry",
-    ndvi = covar_means$ndvi,
-    hfi = covar_means$hfi,
-    cos_hr = 0,
-    sin_hr = 0,
-    temperature = covar_means$temperature
-  )
+  hmm_model = fit4,
+  data = dat2,
+  var = "region",
+  target_par = "step.mean",
+  state_names = c("Encamped", "Exploratory", "Transit"),
+  covs = obs_covs,
+  n_grid = 100,
+  n_post = 500,
+  avg_diel = TRUE,
+  diel_hours = 0:23
 ) +
-  scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_fill_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  labs(x = "Region",
-       y = "Est. mean step length") +
-  theme_bw(base_size = 12) +
-  theme(strip.background = element_blank(),
-        strip.text = element_text(face = 'bold'),
-        panel.grid = element_blank())
+  labs(x = "Region", y = "Est. mean step length") +
+  obs_theme
 
-
+set.seed(2026)
 reg_angle_p <- plot_obs_marginals(
-  hmm_model = fit4, 
-  data = dat2, 
-  var = "region",       # The variable mapping to the X-axis
-  target_par = "angle.rho",  # The observation parameter to extract
-  # group = "region",          # What to facet by
-  state_names = c("Encamped", "Exploratory", "Transit"), # Optional naming
-  covs = list(
-    dist2water = covar_means$dist2water,
-    szn = "Dry",
-    ndvi = covar_means$ndvi,
-    hfi = covar_means$hfi,
-    cos_hr = 0,
-    sin_hr = 0,
-    temperature = covar_means$temperature
-  )
+  hmm_model = fit4,
+  data = dat2,
+  var = "region",
+  target_par = "angle.rho",
+  state_names = c("Encamped", "Exploratory", "Transit"),
+  covs = obs_covs,
+  n_grid = 100,
+  n_post = 500,
+  avg_diel = TRUE,
+  diel_hours = 0:23
 ) +
-  scale_color_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  scale_fill_manual("State", values = wesanderson::wes_palette("Zissou1", n = 5)[c(1,3,5)]) +
-  labs(x = "Region",
-       y = "Est. conc. turning angle") +
-  theme_bw(base_size = 12) +
-  theme(strip.background = element_blank(),
-        strip.text = element_text(face = 'bold'),
-        panel.grid = element_blank())
+  labs(x = "Region", y = "Est. conc. turning angle") +
+  obs_theme
 
-# Create composite
 reg_step_p + reg_angle_p +
   plot_layout(nrow = 2, guides = "collect") +
-  plot_annotation(tag_levels = 'A') &
+  plot_annotation(tag_levels = "A") &
   theme(legend.position = "right")
 
-ggsave("figures/region_marg.png", width = 10, height = 8, units = 'in', dpi = 400)
+ggsave("figures/Fig 9.png", width = 10, height = 8, units = 'in', dpi = 400)
 
 
 
